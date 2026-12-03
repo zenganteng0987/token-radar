@@ -4,9 +4,20 @@
 
 # Token Radar
 
-A token launch radar for the make.fun `token-radar-01` bounty. Version 10
-builds on v9 (submitted; its dev heat was still running when v10 was
-built) and runs the two model angles the series had not tried, each
+A token launch radar for the make.fun `token-radar-01` bounty. **Version
+11 is the v10 artifact with its log completed.** Nothing priced, ranked
+or verdicted changes — the board is byte-for-byte v10's (and v9's)
+board, checksum **b866d7f4**. What v11 adds is the two results v10's
+development log had to leave open: v9's dev heat read **90.53%** and
+v10's read **91.97%**. Both are printed in the log as the dev heats
+they are; neither version's leaderboard settling was known when v11
+was built, so no place is printed for either. The rest of this README
+is v10's account of the entry, unchanged except where those heats
+have since landed.
+
+Version 10
+built on v9 (submitted; its dev heat read 90.53% in the end) and ran
+the two model angles the series had not tried, each
 under the same pre-stated gates, each printed in full. **Neither
 shipped.** A **stacked ranking** — a ridge meta-learner over the two
 stages' own outputs, fitted on cross-fitted predictions — cut the
@@ -19,7 +30,7 @@ this snapshot — the 288 unusable tokened rows are missing their
 its own target's predictions. What ships instead is evidence, twice:
 a **verdict-stability grid** (every row's money verdict recomputed
 over 27 scenarios, its counts printed in its receipt) and a
-**development log** (v3 → v10, one line per version, with the
+**development log** (v3 → v11, one line per version, with the
 platform's own judged rates where they exist). The shipped
 construction is v9's, unchanged — winsorized value pair, calibrated
 record, downside-adjusted ranking, broadsheet edition — and the board
@@ -407,12 +418,14 @@ for show).
 
 ## The development log
 
-The dashboard carries a development log — v3 → v10, one line per
+The dashboard carries a development log — v3 → v11, one line per
 version, the decisive change and the judged result where one exists:
 v3's hand-set board at 87.64% / #10,532; v5 and v6 built and measured
 but never submitted (no rate exists, and none is printed); v7 at
-94.80% / #363; v8 at 92.14% / #3,561; v9 marked *heat pending*; v10
-marked *this entry*. The log's point is the series' own discipline
+94.80% / #363; v8 at 92.14% / #3,561; v9 with its dev heat, 90.53%,
+and no place (its leaderboard settling was not yet known); v10 with
+its dev heat, 91.97%, and no place (the same); v11 marked
+*this entry*. The log's point is the series' own discipline
 made visible: every version exists because the previous version's
 numbers said what to try next, and every number in it is checkable
 against the platform's records or the fit reports of the version it
