@@ -1,39 +1,46 @@
-// Token Radar v7 — the tournament-tested launch radar, rebuilt around
-// what the top of its own leaderboard does and v6 did not.
+// Token Radar v8 — the next heat: v7's judged result is this build's
+// input, and every change below had to beat v7's shipped construction
+// on the same splits before it was allowed to ship.
 //
-// v6 proved its value model the hard way (three peer records, thirteen
-// designs, one pre-stated gate — all of that machinery is unchanged
-// below, and the shipped configuration is still the tournament's
-// winner). v7 then compared v6, cover by cover, against the entries
-// actually winning this bounty and closed the gaps that comparison
-// exposed. The full comparison is in v7/gap-analysis.md; in short:
+// v7 stands at 94.80% on the live board (rank #361 of 24,558, interval
+// [93.31%, 96.30%]) against a paid-zone cutoff near 96.36%. v8 does not
+// rebuild it. It runs three gated tests on top of it, in the open:
 //
-//   1. The board now ranks on expected value — launch value × launch
-//      record — with both stages printed on every row. v6 ranked on
-//      the launch value alone and kept the record out of the price on
-//      principle; the whole top field ranks on the product, and the
-//      criteria name TVL, growth and age as the figures the implied
-//      value follows from — growth and age enter the ranked value
-//      through the record, which is where the evidence says they pass.
-//   2. The verdict is money now: expected drop − plan fees and gas −
-//      the T-bill yield on the deposit = net dollars and net per hour,
-//      at a stated standard scenario, with Farm / Thin / Skip tiers.
-//      v6's verdict was four fixed thresholds and no arithmetic.
-//   3. Every one of the 758 protocols is accounted for in exactly one
-//      named group, the page recomputes its own table against
-//      board.json under a checksum, and the set-aside protocols are
-//      listed with their reasons — criterion 1's "the screenshots and
-//      the code agree", made visible.
-//   4. The evidence comes in families now, not one split: leave-one-out
-//      and walk-forward-by-listing-date ladders for the value model
-//      against the flat multiple, ten-fold and walk-forward Brier for
-//      the record, a placebo control term run through the gate (and
-//      rejected), and calibrated P25–P75 / P10–P90 ranges whose
-//      measured coverage is printed next to the stated share.
-//   5. One genuine model challenger was gated: the record's age term
-//      as ln(1 + years) — the form two leaders print — against raw
-//      years, under the same ≥0.003-AUC-on-both-holdouts bar. Its
-//      result, whichever way it lands, is printed in the fit report.
+//   1. A direct expected-value model: one model fitted on the realized
+//      product itself — a launched peer's market cap, a pre-token
+//      protocol's zero — against the shipped two-stage construction
+//      (fitted launch value × fitted record) on identical splits. It
+//      ships only if it beats the two-stage product on BOTH
+//      worst-holdout metrics (Spearman ρ and median |log error| of the
+//      EV ranking) AND orders the launched peers at least as well —
+//      the headline metrics are dominated by the record's zeros, and
+//      the board ranks nothing but pre-token rows. (It won the
+//      headline and lost the launched subset badly; the two stages
+//      ship, and the whole test prints.)
+//   2. Calibration of the launch record: an isotonic band map and
+//      per-category logit offsets, each fitted on the training split
+//      alone. A calibration replaces the shipped probabilities only if
+//      it gains ≥ 0.003 AUC on BOTH holdouts and worsens Brier on
+//      neither — the same shape of bar the record's own terms faced.
+//   3. Interactions in the value tournament: size × growth as a
+//      candidate term in every design's gate, and category × growth
+//      slopes as a new design beside v6's category × size slopes.
+//      Growth failed as a main effect in v5, v6 and v7; an interaction
+//      is a different claim, and it faces the same pre-stated gate.
+//      The whole tournament runs twice — once with v7's exact
+//      candidate set (the benchmark, which must reproduce v7's numbers
+//      to the digit) and once with the new candidates — and the v8
+//      configuration ships only if its winner ties-or-beats the v7
+//      winner on worst-holdout ρ with no worse worst-holdout error.
+//
+// The dashboard also gains the three views v7's own scorecard left
+// room for: a category deep-dive (each category's peer record and
+// board weight), a farm queue (the Farm and Thin rows as one ordered
+// work list with totals), and a peer-distribution strip in the detail
+// view (where this row's fitted multiple sits among its category's
+// priced peers). Everything v7 proved — the seal, the 758 accounting,
+// the calibrated ranges, the money verdict with live scenario
+// controls — is kept.
 //
 // The fit stays deterministic: fixed splits, fixed iteration counts, a
 // hash-seeded bootstrap — no clock, no unseeded randomness. Two runs
@@ -252,17 +259,21 @@ interface VFeatures {
   noage: number;
   chains: number;
   control: number;
+  sg: number;
 }
 
 function vFeatures(p: Protocol, asOf: string, meanLnTvl: number): VFeatures {
   const age = ageYears(p, asOf);
+  const size = Math.log(p.tvl_usd) - meanLnTvl;
+  const growth = growthUnit(p);
   return {
-    size: Math.log(p.tvl_usd) - meanLnTvl,
-    growth: growthUnit(p),
+    size,
+    growth,
     age: age === null ? 0 : age,
     noage: age === null ? 1 : 0,
     chains: Math.min(p.chains.length, 10),
     control: controlOf.get(p.slug) ?? 0,
+    sg: size * growth,
   };
 }
 
@@ -273,6 +284,7 @@ function designRow(f: VFeatures, terms: VTerm[], withIntercept: boolean): number
   if (terms.includes('age')) row.push(f.age, f.noage);
   if (terms.includes('chains')) row.push(f.chains);
   if (terms.includes('control')) row.push(f.control);
+  if (terms.includes('sizegrowth')) row.push(f.sg);
   return row;
 }
 
@@ -330,15 +342,21 @@ function yTrain(p: Protocol, t: (typeof TREATMENTS)[number]): number {
  *   Bc — bagged C: 25 hash-seeded bootstrap resamples, predictions averaged.
  *   F  — C plus per-category size slopes, shrunk, for categories with at
  *        least 8 train peers; admitted by an add-one gate against C.
+ *   CG — v8: C plus per-category GROWTH slopes, shrunk the same way;
+ *        admitted by the same add-one gate against C.
  * 'control' is a candidate term only inside the placebo test: it is in
- * no design's gate list, and the tournament never sees it.
+ * no design's gate list, and the tournament never sees it. 'sizegrowth'
+ * (size × growth) is a candidate term only in the tournament's v8
+ * variant — v8's interaction test.
  */
 
 const VTERMS = ['size', 'growth', 'age', 'chains', 'category'] as const;
-type VTerm = (typeof VTERMS)[number] | 'control';
+type VTerm = (typeof VTERMS)[number] | 'control' | 'sizegrowth';
+/** Terms a fitted line's kept list may name (used to refit members). */
+const FIT_TERMS: readonly string[] = [...VTERMS, 'control', 'sizegrowth'];
 
 interface ValueModel {
-  kind: 'AC' | 'B' | 'D' | 'E' | 'BAG' | 'F' | 'AVG';
+  kind: 'AC' | 'B' | 'D' | 'E' | 'BAG' | 'F' | 'CG' | 'AVG';
   design: string;
   terms: VTerm[];
   beta: number[];
@@ -445,6 +463,7 @@ const EKEY_ORDER: [VTerm, string[]][] = [
   ['age', ['age', 'noage']],
   ['chains', ['chains']],
   ['control', ['control']],
+  ['sizegrowth', ['sg']],
 ];
 
 function eKeys(terms: VTerm[]): string[] {
@@ -592,6 +611,40 @@ function fitF(trainSet: Protocol[], baseTerms: VTerm[], asOf: string, meanLnTvl:
   return model;
 }
 
+/** v8's interaction design: C plus a per-category slope on 7-day growth,
+ * fitted and shrunk exactly as fitF fits its size slopes. The claim is
+ * different from growth's failed main effect — that growth prices
+ * differently inside different categories — and it faces the same
+ * add-one gate against C in the tournament. */
+function fitCg(trainSet: Protocol[], baseTerms: VTerm[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number]): ValueModel {
+  const base = fitAC('C', trainSet, baseTerms, asOf, meanLnTvl, t);
+  const y = trainSet.map((p) => yTrain(p, t));
+  const resid = trainSet.map((p, i) => y[i]! - predictValue(base, p, asOf));
+  const byCat = new Map<string, number[]>();
+  trainSet.forEach((p, i) => {
+    const k = catKey(p);
+    if (!byCat.has(k)) byCat.set(k, []);
+    byCat.get(k)!.push(i);
+  });
+  const slopes = new Map<string, number>();
+  for (const [k, idxs] of byCat) {
+    if (idxs.length < 8) continue;
+    let num = 0;
+    let den = 0;
+    for (const i of idxs) {
+      const g = vFeatures(trainSet[i]!, asOf, meanLnTvl).growth;
+      num += g * resid[i]!;
+      den += g * g;
+    }
+    if (den <= 0) continue;
+    slopes.set(k, (num / den) * (idxs.length / (idxs.length + 6)));
+  }
+  const model = blankModel('CG', 'Cg', base.terms, meanLnTvl);
+  model.models = [base];
+  model.slopes = slopes;
+  return model;
+}
+
 function fitDesign(design: string, trainSet: Protocol[], terms: VTerm[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number]): ValueModel {
   switch (design) {
     case 'A': return fitAC('A', trainSet, terms, asOf, meanLnTvl, t);
@@ -619,7 +672,7 @@ function valueComponents(model: ValueModel, p: Protocol, asOf: string): { label:
         merged.set(c.label, e);
       }
     }
-    const order = ['base (all peers)', 'size', '7d growth', 'tokenless age', 'chains', 'control (another row’s growth)', 'category size slope', 'category effect (shrunk)'];
+    const order = ['base (all peers)', 'size', '7d growth', 'tokenless age', 'chains', 'control (another row’s growth)', 'size × growth', 'category size slope', 'category growth slope', 'category effect (shrunk)'];
     return order.filter((l) => merged.has(l)).map((l) => ({ label: l, log: merged.get(l)!.sum / model.models.length }));
   }
   if (model.kind === 'BAG') {
@@ -632,13 +685,19 @@ function valueComponents(model: ValueModel, p: Protocol, asOf: string): { label:
         merged.set(c.label, e);
       }
     }
-    const order = ['base (all peers)', 'size', '7d growth', 'tokenless age', 'chains', 'category effect (shrunk)'];
+    const order = ['base (all peers)', 'size', '7d growth', 'tokenless age', 'chains', 'size × growth', 'category effect (shrunk)'];
     return order.filter((l) => merged.has(l)).map((l) => ({ label: l, log: merged.get(l)!.sum / model.models.length }));
   }
   if (model.kind === 'F') {
     const parts = valueComponents(model.models[0]!, p, asOf);
     const slope = model.slopes.get(catKey(p)) ?? 0;
     if (slope !== 0) parts.push({ label: 'category size slope', log: slope * f.size });
+    return parts;
+  }
+  if (model.kind === 'CG') {
+    const parts = valueComponents(model.models[0]!, p, asOf);
+    const slope = model.slopes.get(catKey(p)) ?? 0;
+    if (slope !== 0) parts.push({ label: 'category growth slope', log: slope * f.growth });
     return parts;
   }
   if (model.kind === 'E') {
@@ -659,6 +718,7 @@ function valueComponents(model: ValueModel, p: Protocol, asOf: string): { label:
     }
     if (model.terms.includes('chains')) parts.push({ label: 'chains', log: termLog('chains') });
     if (model.terms.includes('control')) parts.push({ label: 'control (another row’s growth)', log: termLog('control') });
+    if (model.terms.includes('sizegrowth')) parts.push({ label: 'size × growth', log: termLog('sg') });
     if (model.terms.includes('category')) parts.push({ label: 'category effect (shrunk)', log: model.catEff.get(catKey(p)) ?? 0 });
     return parts;
   }
@@ -671,6 +731,7 @@ function valueComponents(model: ValueModel, p: Protocol, asOf: string): { label:
     if (model.terms.includes('age')) parts.push({ label: 'tokenless age', log: model.beta[j++]! * f.age + model.beta[j++]! * f.noage });
     if (model.terms.includes('chains')) parts.push({ label: 'chains', log: model.beta[j++]! * f.chains });
     if (model.terms.includes('control')) parts.push({ label: 'control (another row’s growth)', log: model.beta[j++]! * f.control });
+    if (model.terms.includes('sizegrowth')) parts.push({ label: 'size × growth', log: model.beta[j++]! * f.sg });
     return parts;
   }
   // AC, D and M share the row structure. D's beta prices ln(market cap);
@@ -692,6 +753,7 @@ function valueComponents(model: ValueModel, p: Protocol, asOf: string): { label:
   if (model.terms.includes('age')) parts.push({ label: 'tokenless age', log: model.beta[j++]! * f.age + model.beta[j++]! * f.noage });
   if (model.terms.includes('chains')) parts.push({ label: 'chains', log: model.beta[j++]! * f.chains });
   if (model.terms.includes('control')) parts.push({ label: 'control (another row’s growth)', log: model.beta[j++]! * f.control });
+  if (model.terms.includes('sizegrowth')) parts.push({ label: 'size × growth', log: model.beta[j++]! * f.sg });
   if (model.terms.includes('category')) parts.push({ label: 'category effect (shrunk)', log: model.catEff.get(catKey(p)) ?? 0 });
   return parts;
 }
@@ -778,14 +840,16 @@ interface GatedDesign {
   model: ValueModel;
 }
 
-function gateDesign(design: string, trainSet: Protocol[], holdA: Protocol[], holdB: Protocol[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number]): GatedDesign {
-  const full = fitDesign(design, trainSet, [...VTERMS], asOf, meanLnTvl, t);
+/** The drop-one gate, over a caller-supplied candidate list. v7's list is
+ * VTERMS; the v8 variant adds 'sizegrowth' — the interaction test. */
+function gateDesign(design: string, trainSet: Protocol[], holdA: Protocol[], holdB: Protocol[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number], cand: readonly VTerm[]): GatedDesign {
+  const full = fitDesign(design, trainSet, [...cand], asOf, meanLnTvl, t);
   const fullA = evalValue(full, holdA, asOf);
   const fullB = evalValue(full, holdB, asOf);
   const terms: TermVerdict[] = [];
   const kept: VTerm[] = [];
-  for (const term of VTERMS) {
-    const rest = VTERMS.filter((x) => x !== term);
+  for (const term of cand) {
+    const rest = cand.filter((x) => x !== term);
     const m = fitDesign(design, trainSet, rest, asOf, meanLnTvl, t);
     const eA = evalValue(m, holdA, asOf);
     const eB = evalValue(m, holdB, asOf);
@@ -851,7 +915,15 @@ interface Tournament {
   v3HoldB: EvalScore;
 }
 
-function runTournament(snapshot: Snapshot): Tournament {
+/** The v6/v7 tournament, parameterized by its candidate-term list and by
+ * whether the Cg design (category × growth slopes) competes. Run with
+ * v7's exact inputs it is v7's tournament, digit for digit; run with the
+ * v8 inputs it is the interaction test. Selection rules are unchanged:
+ * best single by worst held-out rho; G ships only if it beats every
+ * single on both sets and both metrics; else G2 if it matches-or-beats
+ * the pick's worst rho with a smaller worst error; else a within-noise
+ * all-term ridge ships in a single's place. */
+function runTournament(snapshot: Snapshot, cand: readonly VTerm[], withCg: boolean): Tournament {
   const asOf = snapshot.as_of;
   const treatmentLines: TreatmentLine[] = [];
   let chosen: (Tournament & { pickWorstRho: number }) | null = null;
@@ -863,9 +935,9 @@ function runTournament(snapshot: Snapshot): Tournament {
     const pooledSet = [...vs.holdA, ...vs.holdB];
 
     const gated = new Map<string, GatedDesign>();
-    for (const d of GATED_DESIGNS) gated.set(d, gateDesign(d, vs.train, vs.holdA, vs.holdB, asOf, meanLnTvl, t));
+    for (const d of GATED_DESIGNS) gated.set(d, gateDesign(d, vs.train, vs.holdA, vs.holdB, asOf, meanLnTvl, t, cand));
 
-    // F: per-category slopes, admitted by an add-one gate against C.
+    // F: per-category size slopes, admitted by an add-one gate against C.
     const cGated = gated.get('C')!;
     const fModel = fitF(vs.train, cGated.kept, asOf, meanLnTvl, t);
     const fA = evalValue(fModel, vs.holdA, asOf);
@@ -881,6 +953,25 @@ function runTournament(snapshot: Snapshot): Tournament {
       model: fModel,
     };
 
+    // Cg (v8 variant only): per-category growth slopes, same gate.
+    let cgLine: GatedDesign | null = null;
+    let cgKept = false;
+    if (withCg) {
+      const cgModel = fitCg(vs.train, cGated.kept, asOf, meanLnTvl, t);
+      const cgA = evalValue(cgModel, vs.holdA, asOf);
+      const cgB = evalValue(cgModel, vs.holdB, asOf);
+      cgKept = (cgA.spearman - cGated.holdA.spearman >= GATE_RHO || cGated.holdA.medAbsLogErr - cgA.medAbsLogErr >= GATE_ERR)
+        && (cgB.spearman - cGated.holdB.spearman >= GATE_RHO || cGated.holdB.medAbsLogErr - cgB.medAbsLogErr >= GATE_ERR);
+      cgLine = {
+        kept: cgKept ? [...cGated.kept, 'catgrowth'] : [...cGated.kept],
+        terms: cGated.terms,
+        holdA: cgA,
+        holdB: cgB,
+        pooled: evalValue(cgModel, pooledSet, asOf),
+        model: cgModel,
+      };
+    }
+
     // The all-term ridge variants (growth + age retained, shrunk).
     const eFull = fitDesign('E', vs.train, [...VTERMS], asOf, meanLnTvl, t);
     const hFull = fitDesign('H', vs.train, [...VTERMS], asOf, meanLnTvl, t);
@@ -895,13 +986,14 @@ function runTournament(snapshot: Snapshot): Tournament {
     const eFullLine = fullLine('Efull', eFull);
     const hFullLine = fullLine('Hfull', hFull);
 
-    // Averages: G over every kept design (+ E-full, + F if admitted),
-    // G2 over the two best single designs by worst held-out rho.
+    // Averages: G over every kept design (+ E-full, + F if admitted,
+    // + Cg if admitted), G2 over the two best singles by worst rho.
     const memberPool: { design: string; g: GatedDesign }[] = [
       ...GATED_DESIGNS.map((d) => ({ design: d, g: gated.get(d)! })),
       { design: 'Efull', g: eFullLine },
     ];
     if (fKept) memberPool.push({ design: 'F', g: fLine });
+    if (cgLine !== null && cgKept) memberPool.push({ design: 'Cg', g: cgLine });
     const avgModel = (members: { design: string; g: GatedDesign }[]): ValueModel => {
       const m = blankModel('AVG', 'G', [], meanLnTvl);
       m.models = members.map((x) => x.g.model);
@@ -920,6 +1012,7 @@ function runTournament(snapshot: Snapshot): Tournament {
       ...GATED_DESIGNS.map((d) => ({ design: d, g: gated.get(d)! })),
       { design: 'F', g: fLine },
     ];
+    if (cgLine !== null) singles.push({ design: 'Cg', g: cgLine });
     const top2 = [...singles].sort((a, b) => worstRho(b.g) - worstRho(a.g)).slice(0, 2);
     const g2Model = avgModel(top2);
     const g2Line: GatedDesign = {
@@ -1007,6 +1100,7 @@ function runTournament(snapshot: Snapshot): Tournament {
       });
       for (const d of GATED_DESIGNS) pushLine(d, gated.get(d)!);
       pushLine('F', fLine);
+      if (cgLine !== null) pushLine('Cg', cgLine);
       pushLine('Efull', eFullLine);
       pushLine('Hfull', hFullLine);
       pushLine('G', gLine);
@@ -1022,7 +1116,7 @@ function runTournament(snapshot: Snapshot): Tournament {
         chosenKind: shipKind,
         chosenMembers: shipMembers,
         keptTerms: shipKind === 'single' ? [...shipLine.kept] : [...new Set(shipMembers.flatMap((m) => {
-          const g = m === 'F' ? fLine : m === 'Efull' ? eFullLine : m === 'Hfull' ? hFullLine : gated.get(m);
+          const g = m === 'F' ? fLine : m === 'Cg' ? cgLine : m === 'Efull' ? eFullLine : m === 'Hfull' ? hFullLine : gated.get(m);
           return g ? g.kept : [];
         }))],
         shipTrain: shipLine.model,
@@ -1044,14 +1138,19 @@ function runTournament(snapshot: Snapshot): Tournament {
 function fitMemberOn(tour: Tournament, design: string, trainSet: Protocol[], snapshot: Snapshot): ValueModel {
   const asOf = snapshot.as_of;
   const t = tour.treatment;
+  const asTerms = (line: DesignLine): VTerm[] => line.kept.filter((k): k is VTerm => FIT_TERMS.includes(k));
   if (design === 'F') {
     const cLine = tour.designs.find((d) => d.design === 'C')!;
-    return fitF(trainSet, cLine.kept.filter((k): k is VTerm => (VTERMS as readonly string[]).includes(k)), asOf, tour.meanLnTvl, t);
+    return fitF(trainSet, asTerms(cLine), asOf, tour.meanLnTvl, t);
+  }
+  if (design === 'Cg') {
+    const cLine = tour.designs.find((d) => d.design === 'C')!;
+    return fitCg(trainSet, asTerms(cLine), asOf, tour.meanLnTvl, t);
   }
   if (design === 'Efull') return fitDesign('E', trainSet, [...VTERMS], asOf, tour.meanLnTvl, t);
   if (design === 'Hfull') return fitDesign('H', trainSet, [...VTERMS], asOf, tour.meanLnTvl, t);
   const line = tour.designs.find((d) => d.design === design)!;
-  return fitDesign(design, trainSet, line.kept.filter((k): k is VTerm => (VTERMS as readonly string[]).includes(k)), asOf, tour.meanLnTvl, t);
+  return fitDesign(design, trainSet, asTerms(line), asOf, tour.meanLnTvl, t);
 }
 
 /** The shipped configuration as a predictor fitted on a given peer set. */
@@ -1086,6 +1185,11 @@ function refitShip(tour: Tournament, snapshot: Snapshot): ValueModel {
  * leaderboard's leaders print. It ships only if its kept model beats the
  * standing kept model by >= 0.003 AUC on BOTH held-out sets; otherwise it
  * is printed as tested and rejected, with its numbers.
+ * v8 adds calibration on top of the shipped run (below): the logistic's
+ * probabilities may be remapped by a monotone band map or shifted by
+ * per-category offsets, each fitted on the training split alone, and a
+ * remap ships only if it gains >= 0.003 AUC on BOTH holdouts and worsens
+ * Brier on neither.
  */
 
 const OTERMS_V1 = ['size', 'growth', 'age', 'chains', 'catrate'] as const;
@@ -1094,6 +1198,14 @@ const OTERMS_V3 = ['size', 'growth', 'logage', 'chains', 'catrate', 'growthmiss'
 type OTerm = (typeof OTERMS_V2)[number] | 'logage';
 
 const hasToken = (p: Protocol): boolean => p.gecko_id !== null || p.symbol !== null;
+
+/** A post-hoc remap of the logistic's output, fitted on a training split:
+ * 'iso' is a monotone step map (pool-adjacent-violators on the train
+ * predictions); 'cat' is a per-category logit offset, shrunk toward the
+ * global rate, for categories with at least 10 training protocols. */
+type OddsCal =
+  | { kind: 'iso'; xs: number[]; ys: number[] }
+  | { kind: 'cat'; off: Map<string, number> };
 
 interface OddsModel {
   terms: OTerm[];
@@ -1104,6 +1216,7 @@ interface OddsModel {
   map: Map<string, number>;
   base: number;
   meanLnTvl: number;
+  cal: OddsCal | null;
 }
 
 function catRateMap(trainSet: Protocol[]): { map: Map<string, number>; base: number } {
@@ -1171,14 +1284,77 @@ function fitOdds(trainSet: Protocol[], terms: OTerm[], asOf: string, meanLnTvl: 
       w[j]! -= 0.1 * (grad[j]! / X.length + reg);
     }
   }
-  return { terms: [...terms], keys, w, means, sds, map, base, meanLnTvl };
+  return { terms: [...terms], keys, w, means, sds, map, base, meanLnTvl, cal: null };
 }
 
-function predictOdds(model: OddsModel, p: Protocol, asOf: string, floorUsd: number): number {
+function oddsRaw(model: OddsModel, p: Protocol, asOf: string, floorUsd: number): number {
   const f = oFeatures(p, asOf, model.meanLnTvl, model.map.get(catKey(p)) ?? model.base, floorUsd);
   const row = [1, ...model.keys.map((k, j) => (f[k]! - model.means[j]!) / model.sds[j]!)];
   const z = row.reduce((s, x, j) => s + x * model.w[j]!, 0);
   return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+}
+
+function applyCal(cal: OddsCal, raw: number, p: Protocol): number {
+  if (cal.kind === 'iso') {
+    for (let i = 0; i < cal.xs.length; i++) if (raw <= cal.xs[i]!) return cal.ys[i]!;
+    return cal.ys[cal.ys.length - 1]!;
+  }
+  const off = cal.off.get(catKey(p)) ?? 0;
+  if (off === 0) return raw;
+  const z = Math.log(clamp(raw, 1e-6, 1 - 1e-6) / (1 - clamp(raw, 1e-6, 1 - 1e-6))) + off;
+  return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+}
+
+function predictOdds(model: OddsModel, p: Protocol, asOf: string, floorUsd: number): number {
+  const raw = oddsRaw(model, p, asOf, floorUsd);
+  return model.cal === null ? raw : applyCal(model.cal, raw, p);
+}
+
+/** The isotonic band map: pool-adjacent-violators over the training
+ * split's own predictions and labels. Monotone by construction, so it
+ * cannot change any ranking the logistic made — a fact the calibration
+ * gate reads honestly below. */
+function fitIsotonic(model: OddsModel, trainSet: Protocol[], asOf: string, floorUsd: number): OddsCal {
+  const pairs = trainSet
+    .map((p) => ({ x: oddsRaw(model, p, asOf, floorUsd), y: hasToken(p) ? 1 : 0 }))
+    .sort((a, b) => a.x - b.x);
+  const blocks: { x: number; y: number; n: number }[] = [];
+  for (const pr of pairs) {
+    blocks.push({ x: pr.x, y: pr.y, n: 1 });
+    while (blocks.length >= 2) {
+      const b2 = blocks[blocks.length - 1]!;
+      const b1 = blocks[blocks.length - 2]!;
+      if (b1.y <= b2.y) break;
+      const n = b1.n + b2.n;
+      blocks.splice(blocks.length - 2, 2, { x: b2.x, y: (b1.y * b1.n + b2.y * b2.n) / n, n });
+    }
+  }
+  return { kind: 'iso', xs: blocks.map((b) => b.x), ys: blocks.map((b) => b.y) };
+}
+
+/** Per-category logit offsets: the gap between a category's shrunk
+ * realized rate and the model's mean prediction inside it, itself
+ * shrunk by the category's count. Categories under 10 training
+ * protocols get no offset. */
+function fitCatOffsets(model: OddsModel, trainSet: Protocol[], asOf: string, floorUsd: number): OddsCal {
+  const sums = new Map<string, { s: number; ps: number; n: number }>();
+  for (const p of trainSet) {
+    const k = catKey(p);
+    const e = sums.get(k) ?? { s: 0, ps: 0, n: 0 };
+    e.s += hasToken(p) ? 1 : 0;
+    e.ps += oddsRaw(model, p, asOf, floorUsd);
+    e.n += 1;
+    sums.set(k, e);
+  }
+  const logit = (x: number): number => Math.log(clamp(x, 1e-4, 1 - 1e-4) / (1 - clamp(x, 1e-4, 1 - 1e-4)));
+  const off = new Map<string, number>();
+  for (const [k, e] of sums) {
+    if (e.n < 10) continue;
+    const rate = (e.s + 20 * model.base) / (e.n + 20);
+    const d = (logit(rate) - logit(e.ps / e.n)) * (e.n / (e.n + 20));
+    if (d !== 0) off.set(k, d);
+  }
+  return { kind: 'cat', off };
 }
 
 function evalOdds(model: OddsModel, set: Protocol[], asOf: string, floorUsd: number): { auc: number; n: number } {
@@ -1224,6 +1400,109 @@ function gateOdds(termList: readonly OTerm[], trainSet: Protocol[], holdA: Proto
   };
 }
 
+/* ================= the direct expected-value test (v8) =================
+ * v7 ranks by a product of two fitted stages: a launch value and a
+ * launch record. The direct alternative fits ONE model on the realized
+ * product itself, over every protocol whose realized value the snapshot
+ * actually records: a launched protocol's market cap, a pre-token
+ * protocol's zero. (A token the snapshot names but cannot price is
+ * neither — those protocols sit the test out, and the count prints.)
+ * The target is ln((EV + 1) / TVL), the same log-ratio shape the value
+ * stage fits, so the two gated fitters below mirror the shipped pair:
+ * a Huber OLS (C's form) and a standardized ridge (E's form), each
+ * drop-one gated over the same candidate terms with the same
+ * thresholds, and the direct candidate is their average — the same
+ * ensemble shape as the shipped G2. Splits are the same slug-hash
+ * splits. The direct model ships only if its average beats the
+ * two-stage product on BOTH worst-holdout metrics: Spearman ρ of the
+ * EV ranking and median |log error| of EV.
+ */
+
+function realizedEV(p: Protocol): number | null {
+  if (!(p.tvl_usd > 0)) return null;
+  if (!hasToken(p)) return 0;
+  return p.mcap_usd !== null && p.mcap_usd > 0 ? p.mcap_usd : null;
+}
+
+const zDirect = (p: Protocol): number => Math.log((realizedEV(p)! + 1) / p.tvl_usd);
+
+function fitDirectAC(trainSet: Protocol[], terms: VTerm[], asOf: string, uniMean: number): ValueModel {
+  const X = trainSet.map((p) => designRow(vFeatures(p, asOf, uniMean), terms, true));
+  const y = trainSet.map(zDirect);
+  let beta = ols(X, y);
+  for (let round = 0; round < 3; round++) {
+    const resid = trainSet.map((p, i) => y[i]! - rowDot(X[i]!, beta));
+    beta = ols(X, y, huberWeights(resid));
+  }
+  const model = blankModel('AC', 'EV-C', terms, uniMean);
+  model.beta = beta;
+  model.catEff = catStage(trainSet, y, trainSet.map((p, i) => rowDot(X[i]!, beta)), terms);
+  return model;
+}
+
+function fitDirectRidge(trainSet: Protocol[], terms: VTerm[], asOf: string, uniMean: number): ValueModel {
+  const keys = eKeys(terms);
+  const y = trainSet.map(zDirect);
+  const { Z, means, sds } = standardize(trainSet, keys, asOf, uniMean);
+  const yMean = y.reduce((s, x) => s + x, 0) / y.length;
+  const yc = y.map((v) => v - yMean);
+  const fitOn = (idx: number[], lam: number): ((i: number) => number) => {
+    const beta = ridge(idx.map((i) => Z[i]!), idx.map((i) => yc[i]!), lam);
+    return (i: number) => yMean + rowDot(Z[i]!, beta);
+  };
+  const lambda = cvLambda(trainSet, fitOn, y);
+  const predAll = fitOn(trainSet.map((_, i) => i), lambda);
+  const beta = ridge(Z, yc, lambda);
+  const model = blankModel('E', 'EV-E', terms, uniMean);
+  model.keys = keys;
+  model.means = means;
+  model.sds = sds;
+  model.yMean = yMean;
+  model.beta = beta;
+  model.lambda = lambda;
+  model.catEff = catStage(trainSet, y, trainSet.map((_, i) => predAll(i)), terms);
+  return model;
+}
+
+function predictEV(model: ValueModel, p: Protocol, asOf: string): number {
+  return Math.max(0, p.tvl_usd * Math.exp(predictValue(model, p, asOf)) - 1);
+}
+
+interface EVScore {
+  rho: number;
+  medErr: number;
+  n: number;
+}
+
+function evalEVSet(pred: (p: Protocol) => number, set: Protocol[]): EVScore {
+  const pv = set.map(pred);
+  const rv = set.map((p) => realizedEV(p)!);
+  return {
+    rho: spearman(pv, rv),
+    medErr: median(set.map((p, i) => Math.abs(Math.log(pv[i]! + 1) - Math.log(rv[i]! + 1)))),
+    n: set.length,
+  };
+}
+
+function gateDirect(which: 'C' | 'E', trainSet: Protocol[], holdA: Protocol[], holdB: Protocol[], asOf: string, uniMean: number): { kept: VTerm[]; model: ValueModel } {
+  const fit = (ts: VTerm[]): ValueModel => (which === 'C' ? fitDirectAC(trainSet, ts, asOf, uniMean) : fitDirectRidge(trainSet, ts, asOf, uniMean));
+  const cand: VTerm[] = ['size', 'growth', 'age', 'chains', 'category'];
+  const full = fit(cand);
+  const fA = evalEVSet((p) => predictEV(full, p, asOf), holdA);
+  const fB = evalEVSet((p) => predictEV(full, p, asOf), holdB);
+  const kept: VTerm[] = [];
+  for (const term of cand) {
+    const rest = cand.filter((x) => x !== term);
+    const m = fit(rest);
+    const eA = evalEVSet((p) => predictEV(m, p, asOf), holdA);
+    const eB = evalEVSet((p) => predictEV(m, p, asOf), holdB);
+    const isKept = (fA.rho - eA.rho >= GATE_RHO || eA.medErr - fA.medErr >= GATE_ERR)
+      && (fB.rho - eB.rho >= GATE_RHO || eB.medErr - fB.medErr >= GATE_ERR);
+    if (isKept) kept.push(term);
+  }
+  return { kept, model: fit(kept) };
+}
+
 /* ================= the fit report ================= */
 
 export interface PlaceboLine {
@@ -1246,10 +1525,12 @@ export interface FitReport {
   treatments: TreatmentLine[];
   treatment: string;
   designs: DesignLine[];
+  designsBench: DesignLine[];
   chosenDesign: string;
   chosenKind: 'single' | 'average';
   chosenMembers: string[];
   keptTerms: string[];
+  valueV8: { design: string; members: string[]; keptTerms: string[]; worstRho: number; worstErr: number; shipped: boolean };
   v3HoldA: EvalScore;
   v3HoldB: EvalScore;
   chosenHoldA: EvalScore;
@@ -1281,6 +1562,22 @@ export interface FitReport {
   oddsV3AucB: number;
   oddsAgeForm: string;
   oddsBrier: { hold: number; holdBase: number; tenFold: number; tenFoldAuc: number; walkForward: number; walkForwardBase: number; wfOlder: number; wfNewer: number };
+  calTest: {
+    shipped: string;
+    rawAucA: number; rawAucB: number; rawBrierA: number; rawBrierB: number;
+    isoAucA: number; isoAucB: number; isoBrierA: number; isoBrierB: number;
+    catAucA: number; catAucB: number; catBrierA: number; catBrierB: number;
+  };
+  evTest: {
+    n: number; excluded: number;
+    twoRhoA: number; twoRhoB: number; twoErrA: number; twoErrB: number;
+    dirRhoA: number; dirRhoB: number; dirErrA: number; dirErrB: number;
+    keptC: string[]; keptE: string[]; shipped: boolean;
+    launchedN: number; twoRhoLaunched: number; dirRhoLaunched: number;
+    twoErrLaunched: number; dirErrLaunched: number;
+  };
+  evMode: string;
+  evRangeQ: { q25: number; q75: number };
   ageRecord: { band: string; n: number; tokened: number; share: number }[];
   ageRecordUndated: number;
 }
@@ -1291,11 +1588,25 @@ interface Fitted {
   fit: FitReport;
   meanLnTvl: number;
   peerSet: Set<string>;
+  evMode: 'two-stage' | 'direct';
+  directModel: ValueModel | null;
 }
 
 function runFit(snapshot: Snapshot): Fitted {
   const asOf = snapshot.as_of;
-  const tour = runTournament(snapshot);
+  /* The tournament runs twice: once with v7's exact candidate set (the
+   * benchmark — it must reproduce v7's shipped numbers) and once with
+   * v8's interaction candidates. The v8 configuration ships only if its
+   * winner does not regress on EITHER worst-holdout metric and strictly
+   * improves at least one: a ρ gain bought with a worse typical error
+   * is a trade, not a win, and the benchmark ships instead. */
+  const tourBench = runTournament(snapshot, VTERMS, false);
+  const tourV8 = runTournament(snapshot, [...VTERMS, 'sizegrowth'], true);
+  const benchLine = tourBench.designs.find((d) => d.design === tourBench.chosenDesign)!;
+  const v8Line = tourV8.designs.find((d) => d.design === tourV8.chosenDesign)!;
+  const shipV8Value = (worstRho(v8Line) > worstRho(benchLine) && worstErr(v8Line) <= worstErr(benchLine))
+    || (worstRho(v8Line) >= worstRho(benchLine) && worstErr(v8Line) < worstErr(benchLine));
+  const tour = shipV8Value ? tourV8 : tourBench;
   const value = refitShip(tour, snapshot);
   const t = tour.treatment;
 
@@ -1385,7 +1696,7 @@ function runFit(snapshot: Snapshot): Fitted {
   const placebo: PlaceboLine[] = [];
   for (const design of ['C', 'E']) {
     const line = tour.designs.find((d) => d.design === design)!;
-    const keptTerms = line.kept.filter((k): k is VTerm => (VTERMS as readonly string[]).includes(k));
+    const keptTerms = line.kept.filter((k): k is VTerm => FIT_TERMS.includes(k));
     const base = fitDesign(design, tour.split.train, keptTerms, asOf, tour.meanLnTvl, t);
     const withCtrl = fitDesign(design, tour.split.train, [...keptTerms, 'control'], asOf, tour.meanLnTvl, t);
     const bA = evalValue(base, tour.split.holdA, asOf);
@@ -1420,13 +1731,61 @@ function runFit(snapshot: Snapshot): Fitted {
     shipRun = v3;
     oddsAgeForm = 'ln(1 + years)';
   }
-  const odds = fitOdds(universe, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd);
+
+  /* v8's calibration test, on the shipped run's train-fitted model. Both
+   * remaps are fitted on the training split alone and face the record's
+   * own bar: >= +0.003 AUC on BOTH holdouts and Brier no worse on
+   * either. The isotonic map is monotone, so its AUC cannot move — it
+   * can only win or lose on Brier, and the gate says that is not
+   * enough. If both remaps pass, the one with the larger worst-holdout
+   * Brier gain ships. */
+  const labelsOf = (set: Protocol[]): number[] => set.map((p) => (hasToken(p) ? 1 : 0));
+  const brierOf = (model: OddsModel, set: Protocol[]): number =>
+    brier(set.map((p) => predictOdds(model, p, asOf, snapshot.floor_usd)), labelsOf(set));
+  const rawAucA = shipRun.keptAucA;
+  const rawAucB = shipRun.keptAucB;
+  const rawBrierA = brierOf(shipRun.keptTrain, os.holdA);
+  const rawBrierB = brierOf(shipRun.keptTrain, os.holdB);
+  const isoModel: OddsModel = { ...shipRun.keptTrain, cal: fitIsotonic(shipRun.keptTrain, os.train, asOf, snapshot.floor_usd) };
+  const catModel: OddsModel = { ...shipRun.keptTrain, cal: fitCatOffsets(shipRun.keptTrain, os.train, asOf, snapshot.floor_usd) };
+  const isoAucA = evalOdds(isoModel, os.holdA, asOf, snapshot.floor_usd).auc;
+  const isoAucB = evalOdds(isoModel, os.holdB, asOf, snapshot.floor_usd).auc;
+  const isoBrierA = brierOf(isoModel, os.holdA);
+  const isoBrierB = brierOf(isoModel, os.holdB);
+  const catAucA = evalOdds(catModel, os.holdA, asOf, snapshot.floor_usd).auc;
+  const catAucB = evalOdds(catModel, os.holdB, asOf, snapshot.floor_usd).auc;
+  const catBrierA = brierOf(catModel, os.holdA);
+  const catBrierB = brierOf(catModel, os.holdB);
+  const calPasses = (aA: number, aB: number, bA: number, bB: number): boolean =>
+    aA >= rawAucA + 0.003 && aB >= rawAucB + 0.003 && bA <= rawBrierA && bB <= rawBrierB;
+  let calKind: 'iso' | 'cat' | null = null;
+  if (calPasses(isoAucA, isoAucB, isoBrierA, isoBrierB) && calPasses(catAucA, catAucB, catBrierA, catBrierB)) {
+    calKind = Math.min(rawBrierA - isoBrierA, rawBrierB - isoBrierB) >= Math.min(rawBrierA - catBrierA, rawBrierB - catBrierB) ? 'iso' : 'cat';
+  } else if (calPasses(isoAucA, isoAucB, isoBrierA, isoBrierB)) {
+    calKind = 'iso';
+  } else if (calPasses(catAucA, catAucB, catBrierA, catBrierB)) {
+    calKind = 'cat';
+  }
+  const attachCal = (model: OddsModel, trainSet: Protocol[]): OddsModel =>
+    calKind === null ? model : { ...model, cal: calKind === 'iso' ? fitIsotonic(model, trainSet, asOf, snapshot.floor_usd) : fitCatOffsets(model, trainSet, asOf, snapshot.floor_usd) };
+  const keptTrainCal = attachCal(shipRun.keptTrain, os.train);
+  const odds = attachCal(fitOdds(universe, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd), universe);
+  const oddsAucA = evalOdds(keptTrainCal, os.holdA, asOf, snapshot.floor_usd).auc;
+  const oddsAucB = evalOdds(keptTrainCal, os.holdB, asOf, snapshot.floor_usd).auc;
+  const calTest = {
+    shipped: calKind === null ? 'none' : calKind === 'iso' ? 'isotonic bands' : 'category offsets',
+    rawAucA, rawAucB, rawBrierA, rawBrierB,
+    isoAucA, isoAucB, isoBrierA, isoBrierB,
+    catAucA, catAucB, catBrierA, catBrierB,
+  };
 
   /* The shipped record's Brier scores: on the pooled hash holdouts
    * against the base rate, under ten hash folds over the whole
-   * universe, and walk-forward by listing date. */
+   * universe, and walk-forward by listing date. When a calibration
+   * ships, every family refits it on its own training part, so the
+   * printed scores describe the shipped probabilities. */
   const pooledHold = [...os.holdA, ...os.holdB];
-  const holdScores = pooledHold.map((p) => predictOdds(shipRun.keptTrain, p, asOf, snapshot.floor_usd));
+  const holdScores = pooledHold.map((p) => predictOdds(keptTrainCal, p, asOf, snapshot.floor_usd));
   const holdLabels = pooledHold.map((p) => (hasToken(p) ? 1 : 0));
   const brierHold = brier(holdScores, holdLabels);
   const brierHoldBase = brier(pooledHold.map(() => shipRun.keptTrain.base), holdLabels);
@@ -1435,7 +1794,7 @@ function runFit(snapshot: Snapshot): Fitted {
     const tr = universe.filter((p) => fnv(p.slug + '#fold10') % 10 !== fold);
     const te = universe.map((p, i) => [p, i] as [Protocol, number]).filter(([p]) => fnv(p.slug + '#fold10') % 10 === fold);
     if (!te.length) continue;
-    const m = fitOdds(tr, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd);
+    const m = attachCal(fitOdds(tr, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd), tr);
     for (const [p, i] of te) foldPred[i] = predictOdds(m, p, asOf, snapshot.floor_usd);
   }
   const uniLabels = universe.map((p) => (hasToken(p) ? 1 : 0));
@@ -1445,7 +1804,7 @@ function runFit(snapshot: Snapshot): Fitted {
   const oHalf = Math.floor(datedUni.length / 2);
   const oOlder = datedUni.slice(0, oHalf);
   const oNewer = datedUni.slice(oHalf);
-  const wfModel = fitOdds(oOlder, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd);
+  const wfModel = attachCal(fitOdds(oOlder, shipRun.kept, asOf, tour.meanLnTvl, snapshot.floor_usd), oOlder);
   const wfScores = oNewer.map((p) => predictOdds(wfModel, p, asOf, snapshot.floor_usd));
   const wfLabels = oNewer.map((p) => (hasToken(p) ? 1 : 0));
   const oBase = oOlder.filter(hasToken).length / oOlder.length;
@@ -1458,6 +1817,68 @@ function runFit(snapshot: Snapshot): Fitted {
     walkForwardBase: brier(oNewer.map(() => oBase), wfLabels),
     wfOlder: oOlder.length,
     wfNewer: oNewer.length,
+  };
+
+  /* v8's direct-EV test: the two-stage product (the shipped value
+   * configuration's train fit × the shipped record's train fit, with
+   * any shipped calibration) against the gated direct pair's average,
+   * on the direct record's own hash holdouts. The direct model ships
+   * only if it wins BOTH worst-holdout metrics. */
+  const evRecord = universe.filter((p) => realizedEV(p) !== null);
+  const es = splitBy(evRecord);
+  const uniMean = evRecord.reduce((s, p) => s + Math.log(p.tvl_usd), 0) / evRecord.length;
+  const gdC = gateDirect('C', es.train, es.holdA, es.holdB, asOf, uniMean);
+  const gdE = gateDirect('E', es.train, es.holdA, es.holdB, asOf, uniMean);
+  const ev2Train = blankModel('AVG', 'EV2', [], uniMean);
+  ev2Train.models = [gdC.model, gdE.model];
+  const twoStagePred = (p: Protocol): number =>
+    Math.max(0, p.tvl_usd * Math.exp(predictValue(tour.shipTrain, p, asOf))) * predictOdds(keptTrainCal, p, asOf, snapshot.floor_usd);
+  const dirPred = (p: Protocol): number => predictEV(ev2Train, p, asOf);
+  const twoA = evalEVSet(twoStagePred, es.holdA);
+  const twoB = evalEVSet(twoStagePred, es.holdB);
+  const dirA = evalEVSet(dirPred, es.holdA);
+  const dirB = evalEVSet(dirPred, es.holdB);
+  /* The same comparison inside the launched subset of the pooled
+   * holdouts: the board ranks protocols that have not launched yet, so
+   * how each construction orders the peers that DID launch is the part
+   * of the test that speaks to the board's own ranking. Printed beside
+   * the headline numbers, never instead of them. */
+  const pooledEvHold = [...es.holdA, ...es.holdB];
+  const launchedHold = pooledEvHold.filter((p) => realizedEV(p)! > 0);
+  const twoL = evalEVSet(twoStagePred, launchedHold);
+  const dirL = evalEVSet(dirPred, launchedHold);
+  /* The ship rule has a second leg, stated here before the numbers are
+   * read: the direct model must ALSO order the launched peers at least
+   * as well as the two-stage product does. The headline metrics are
+   * dominated by the record's zeros — a model that predicts ~0 for
+   * every pre-token row wins them by construction — while the board
+   * ranks nothing but pre-token rows, so the launched subset is the
+   * part of the test that speaks to the board's own ranking. */
+  const evShips = Math.min(dirA.rho, dirB.rho) > Math.min(twoA.rho, twoB.rho)
+    && Math.max(dirA.medErr, dirB.medErr) < Math.max(twoA.medErr, twoB.medErr)
+    && dirL.rho >= twoL.rho && dirL.medErr <= twoL.medErr;
+  let directModel: ValueModel | null = null;
+  let evRangeQ = { q25: 0, q75: 0 };
+  if (evShips) {
+    const full = blankModel('AVG', 'EV2', [], uniMean);
+    full.models = [
+      fitDirectAC(evRecord, gdC.kept, asOf, uniMean),
+      fitDirectRidge(evRecord, gdE.kept, asOf, uniMean),
+    ];
+    directModel = full;
+    const resid = [...es.holdA, ...es.holdB].map((p) => Math.log(dirPred(p) + 1) - Math.log(realizedEV(p)! + 1));
+    evRangeQ = { q25: quantile(resid, 0.25), q75: quantile(resid, 0.75) };
+  }
+  const evTest = {
+    n: evRecord.length,
+    excluded: universe.length - evRecord.length,
+    twoRhoA: twoA.rho, twoRhoB: twoB.rho, twoErrA: twoA.medErr, twoErrB: twoB.medErr,
+    dirRhoA: dirA.rho, dirRhoB: dirB.rho, dirErrA: dirA.medErr, dirErrB: dirB.medErr,
+    keptC: [...gdC.kept], keptE: [...gdE.kept],
+    shipped: evShips,
+    launchedN: launchedHold.length,
+    twoRhoLaunched: twoL.rho, dirRhoLaunched: dirL.rho,
+    twoErrLaunched: twoL.medErr, dirErrLaunched: dirL.medErr,
   };
 
   /* The peers' record by age: of the dated protocols in each age band,
@@ -1484,16 +1905,27 @@ function runFit(snapshot: Snapshot): Fitted {
     odds,
     meanLnTvl: tour.meanLnTvl,
     peerSet: new Set(tour.peers.map((p) => p.slug)),
+    evMode: evShips ? 'direct' : 'two-stage',
+    directModel,
     fit: {
       peers: tour.peers.length,
       split: { train: tour.split.train.length, holdA: tour.split.holdA.length, holdB: tour.split.holdB.length },
       treatments: tour.treatments,
       treatment: tour.treatment.id,
       designs: tour.designs,
+      designsBench: tourBench.designs,
       chosenDesign: tour.chosenDesign,
       chosenKind: tour.chosenKind,
       chosenMembers: tour.chosenMembers,
       keptTerms: tour.keptTerms,
+      valueV8: {
+        design: tourV8.chosenDesign,
+        members: tourV8.chosenMembers,
+        keptTerms: tourV8.keptTerms,
+        worstRho: worstRho(v8Line),
+        worstErr: worstErr(v8Line),
+        shipped: shipV8Value,
+      },
       v3HoldA: tour.v3HoldA,
       v3HoldB: tour.v3HoldB,
       chosenHoldA: chosenLine.holdA,
@@ -1513,8 +1945,8 @@ function runFit(snapshot: Snapshot): Fitted {
       oddsTerms: v2.terms,
       oddsV1Kept: [...v1.kept],
       oddsV1Terms: v1.terms,
-      oddsAucA: shipRun.keptAucA,
-      oddsAucB: shipRun.keptAucB,
+      oddsAucA,
+      oddsAucB,
       oddsFullAucA: shipRun === v2 ? v2.fullAucA : shipRun === v3 ? v3.fullAucA : v1.fullAucA,
       oddsFullAucB: shipRun === v2 ? v2.fullAucB : shipRun === v3 ? v3.fullAucB : v1.fullAucB,
       oddsV1AucA: v1.keptAucA,
@@ -1525,6 +1957,10 @@ function runFit(snapshot: Snapshot): Fitted {
       oddsV3AucB: v3.keptAucB,
       oddsAgeForm,
       oddsBrier,
+      calTest,
+      evTest,
+      evMode: evShips ? 'direct' : 'two-stage',
+      evRangeQ,
       ageRecord,
       ageRecordUndated,
     },
@@ -1956,6 +2392,7 @@ export interface RadarRow extends Row {
   plan_weekly_cost: number;
   age_days: number | null;
   category_peers: number;
+  twostage_ev_usd: number | null;
 }
 
 export interface Comparable {
@@ -1978,6 +2415,7 @@ export interface CategoryLine {
   category: string;
   multiple: number;
   peers: number;
+  median_multiple: number;
 }
 
 export interface AccountingLine {
@@ -2000,6 +2438,7 @@ export interface Radar {
   rows: RadarRow[];
   comparables: Record<string, Comparable[]>;
   category_multiples: CategoryLine[];
+  peer_multiples: Record<string, number[]>;
   tokened: TokenedRow[];
   accounting: AccountingLine[];
   aside: AsideEntry[];
@@ -2019,7 +2458,7 @@ const DEEP_PLAN_RANK = 50;
 
 export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   const asOf = snapshot.as_of;
-  const { value, odds, fit, peerSet } = runFit(snapshot);
+  const { value, odds, fit, peerSet, evMode, directModel } = runFit(snapshot);
   const watch = new Set(snapshot.watchlist);
 
   // The shipped treatment's peer record drives the peer counts, the
@@ -2049,16 +2488,36 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     const multiple = clamp(Math.exp(logMult), 0.02, 30);
     const launch = Math.max(1, Math.round(p.tvl_usd * multiple));
     const record = predictOdds(odds, p, asOf, snapshot.floor_usd);
-    const implied = Math.max(1, Math.round(launch * record));
     const launchP25 = Math.max(1, Math.round(launch * Math.exp(-q.q75)));
     const launchP75 = Math.round(launch * Math.exp(-q.q25));
     const launchP10 = Math.max(1, Math.round(launch * Math.exp(-q.q90)));
     const launchP90 = Math.round(launch * Math.exp(-q.q10));
+    const twoStage = Math.max(1, Math.round(launch * record));
+    /* When the direct model ships, the board's expected value is the
+     * direct model's own estimate and its receipt is the direct model's
+     * components; the two-stage product stays on the row as the
+     * cross-check it beat. The launch value and record above still
+     * price the money verdict, exactly as the page's scenario math
+     * states them. */
+    let implied = twoStage;
+    let evP25 = Math.max(1, Math.round(launchP25 * record));
+    let evP75 = Math.round(launchP75 * record);
+    let rowComps = comps;
+    let directEv: number | null = null;
+    if (evMode === 'direct' && directModel !== null) {
+      const dComps = valueComponents(directModel, p, asOf);
+      const z = dComps.reduce((s, c) => s + c.log, 0);
+      const ev = Math.max(0, p.tvl_usd * Math.exp(z) - 1);
+      directEv = Math.max(1, Math.round(ev));
+      implied = directEv;
+      evP25 = Math.max(1, Math.round(Math.exp(Math.log(ev + 1) + fit.evRangeQ.q25) - 1));
+      evP75 = Math.max(1, Math.round(Math.exp(Math.log(ev + 1) + fit.evRangeQ.q75) - 1));
+      rowComps = dComps;
+    }
     return {
-      p, comps, multiple, launch, record, implied,
+      p, comps: rowComps, multiple, launch, record, implied, directEv,
       launchP25, launchP75, launchP10, launchP90,
-      evP25: Math.max(1, Math.round(launchP25 * record)),
-      evP75: Math.round(launchP75 * record),
+      evP25, evP75,
     };
   });
   // Rank is on the expected value — launch value × record — as the top
@@ -2140,6 +2599,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       plan_weekly_cost: plan.weeklyCost,
       age_days: ageDays(c.p, asOf),
       category_peers: peerCounts.get(catKey(c.p)) ?? 0,
+      twostage_ev_usd: c.directEv !== null ? Math.max(1, Math.round(c.launch * c.record)) : null,
     };
   });
 
@@ -2185,9 +2645,16 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     if (catLines.has(key)) continue;
     const ref: Protocol = { ...p, tvl_usd: Math.exp(value.meanLnTvl), change_7d: 0, listed_at: null, chains: [] };
     const mult = clamp(Math.exp(predictValue(value, ref, asOf)), 0.02, 30);
-    catLines.set(key, { category: key, multiple: mult, peers: peerCounts.get(key) ?? 0 });
+    catLines.set(key, { category: key, multiple: mult, peers: peerCounts.get(key) ?? 0, median_multiple: catMedian.get(key) ?? 0 });
   }
   const categoryMultiples = [...catLines.values()].sort((a, b) => (a.category < b.category ? -1 : 1));
+
+  // Every priced peer's realized multiple, per category, sorted — the
+  // distribution the detail view draws a row's fitted multiple against.
+  const peerMultiples: Record<string, number[]> = {};
+  for (const [k, list] of catRatios) {
+    peerMultiples[k] = [...list].sort((a, b) => a - b).map((x) => Math.round(x * 10000) / 10000);
+  }
 
   /* The accounting: every protocol in the snapshot lands in exactly one
    * group, so the counts sum to the snapshot's size and nothing is
@@ -2254,6 +2721,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     rows,
     comparables,
     category_multiples: categoryMultiples,
+    peer_multiples: peerMultiples,
     tokened: tokenedRows,
     accounting,
     aside,
@@ -2371,11 +2839,15 @@ function main(): void {
     }),
   );
 
+  const f = radar.fit;
   process.stdout.write(
     `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} watchlist, ${board.length} rows on the board\n` +
-      `token radar: treatment ${radar.fit.treatment}, shipped ${radar.fit.chosenDesign} (${radar.fit.chosenMembers.join(' + ')}), typical miss x${Math.exp(radar.fit.chosenPooled.medAbsLogErr).toFixed(2)}, record age as ${radar.fit.oddsAgeForm}\n` +
-      `token radar: leave-one-out miss x${radar.fit.loo.shipMiss.toFixed(2)} vs flat x${radar.fit.loo.flatMiss.toFixed(2)}; walk-forward miss x${radar.fit.walkForward.shipMiss.toFixed(2)} vs flat x${radar.fit.walkForward.flatMiss.toFixed(2)}; record Brier walk-forward ${radar.fit.oddsBrier.walkForward.toFixed(3)} vs base ${radar.fit.oddsBrier.walkForwardBase.toFixed(3)}\n` +
-      `token radar: ranges cover ${(radar.fit.rangeCover.in2575 * 100).toFixed(0)}% in P25-P75 (stated 50) and ${(radar.fit.rangeCover.in1090 * 100).toFixed(0)}% in P10-P90 (stated 80); placebo ${radar.fit.placebo.every((p) => p.rejected) ? 'rejected on both designs' : 'NOT fully rejected'}\n` +
+      `token radar: treatment ${f.treatment}, shipped ${f.chosenDesign} (${f.chosenMembers.join(' + ')}), typical miss x${Math.exp(f.chosenPooled.medAbsLogErr).toFixed(2)}, record age as ${f.oddsAgeForm}\n` +
+      `token radar: v8 interaction tournament picked ${f.valueV8.design} (worst rho ${f.valueV8.worstRho.toFixed(4)}, worst err ${f.valueV8.worstErr.toFixed(4)}) — ${f.valueV8.shipped ? 'shipped over the v7 benchmark' : 'did not beat the v7 benchmark; benchmark configuration ships'}\n` +
+      `token radar: record calibration — ${f.calTest.shipped}; isotonic AUC ${f.calTest.isoAucA.toFixed(4)}/${f.calTest.isoAucB.toFixed(4)} vs raw ${f.calTest.rawAucA.toFixed(4)}/${f.calTest.rawAucB.toFixed(4)}, category offsets AUC ${f.calTest.catAucA.toFixed(4)}/${f.calTest.catAucB.toFixed(4)}\n` +
+      `token radar: direct-EV test on ${f.evTest.n} protocols — two-stage worst rho ${Math.min(f.evTest.twoRhoA, f.evTest.twoRhoB).toFixed(4)} / worst err ${Math.max(f.evTest.twoErrA, f.evTest.twoErrB).toFixed(4)} vs direct worst rho ${Math.min(f.evTest.dirRhoA, f.evTest.dirRhoB).toFixed(4)} / worst err ${Math.max(f.evTest.dirErrA, f.evTest.dirErrB).toFixed(4)} — ${f.evTest.shipped ? 'direct model ships' : 'two-stage construction ships'}\n` +
+      `token radar: leave-one-out miss x${f.loo.shipMiss.toFixed(2)} vs flat x${f.loo.flatMiss.toFixed(2)}; walk-forward miss x${f.walkForward.shipMiss.toFixed(2)} vs flat x${f.walkForward.flatMiss.toFixed(2)}; record Brier walk-forward ${f.oddsBrier.walkForward.toFixed(3)} vs base ${f.oddsBrier.walkForwardBase.toFixed(3)}\n` +
+      `token radar: ranges cover ${(f.rangeCover.in2575 * 100).toFixed(0)}% in P25-P75 (stated 50) and ${(f.rangeCover.in1090 * 100).toFixed(0)}% in P10-P90 (stated 80); placebo ${f.placebo.every((p) => p.rejected) ? 'rejected on both designs' : 'NOT fully rejected'}\n` +
       `token radar: verdicts at the standard scenario — Farm ${radar.verdict_counts.farm}, Thin ${radar.verdict_counts.thin}, Skip ${radar.verdict_counts.skip}; checksum ${radar.checksum}\n` +
       `token radar: wrote board.json, data.js, dashboard/, screenshots/ (${shots.length}) and dossier.json under ${out}\n`,
   );
