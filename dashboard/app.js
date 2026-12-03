@@ -1,14 +1,16 @@
-// Token Radar v8 — renders window.RADAR (written by main.ts beside this
-// page as data.js). The board ranks on expected value: launch value ×
-// launch record, both stages printed per row. v8's record carries the
-// per-category offsets that passed the calibration gate (AUC 0.814 /
-// 0.761 on the two holdouts, from 0.757 / 0.745 raw), and the page adds
-// a category deep-dive, a farm queue and a peer-distribution strip in
-// the detail view. The verdict is money — expected drop − plan fees −
-// the T-bill yield on the deposit — and it recomputes live when the
-// reader changes the scenario. The page also recomputes its own
-// checksum from the rows it was given and compares it with the one
-// main.ts sealed into the data.
+// The Token Radar v9 — renders window.RADAR (written by main.ts beside
+// this page as data.js), set as a broadsheet: paper, ink, a serif
+// nameplate, ruled columns. The board ranks on the downside-adjusted
+// product — launch value × launch record × the row's category
+// downside factor, the adjustment v9's ranking test won on both
+// holdouts; the plain product prints beside it in every receipt. The
+// value model is v9's winsorized pair and the record is the gated
+// logistic with its category offsets; both tests, and every rejected
+// challenger, are printed in the evidence band. The verdict is money
+// — expected drop − plan fees − the T-bill yield on the deposit —
+// and it recomputes live when the reader changes the scenario. The
+// page also recomputes its own checksum from the rows it was given
+// and compares it with the one main.ts sealed into the data.
 'use strict';
 
 const R = window.RADAR;
@@ -78,9 +80,9 @@ function visibleRows() {
 
 /* ---------- static frame ---------- */
 const ACCT_COLORS = {
-  'ranked-watchlist': '#2ee6a8', 'ranked-offlist': '#1d9e75', 'ranked-early': '#14634a',
-  'token-priced': '#38bdf8', 'token-nocap': '#256d94',
-  'aside-bridge': '#ffb454', 'aside-staking': '#c98a2d', 'aside-cex': '#8a5a1d', 'aside-version': '#5d718c', 'aside-other': '#3d4f68',
+  'ranked-watchlist': '#8c2b1d', 'ranked-offlist': '#b3563f', 'ranked-early': '#cf8a6d',
+  'token-priced': '#33526b', 'token-nocap': '#7d94a8',
+  'aside-bridge': '#8a6d1f', 'aside-staking': '#a8873a', 'aside-cex': '#6b5a34', 'aside-version': '#8d8471', 'aside-other': '#c9c0aa',
 };
 const miss = (e) => Math.exp(e).toFixed(2);
 
@@ -110,14 +112,17 @@ function acctBar() {
 }
 
 function frame() {
-  const ct = F.calTest, et = F.evTest, v8t = F.valueV8;
+  const ct = F.calTest, et = F.evTest, v8t = F.valueV8, v9t = F.valueV9, rt = F.rankTest, bt = F.boostTest, rc = F.recencyTest;
   const chosenL = F.designs.find((d) => d.design === F.chosenDesign) || F.designs[0];
   const benchWorstErr = Math.max(chosenL.holdA.medAbsLogErr, chosenL.holdB.medAbsLogErr);
+  const benchWorstRho = Math.min(chosenL.holdA.spearman, chosenL.holdB.spearman);
+  const shipPooled = v9t.shipped !== 'none' ? v9t.shipPooled : F.chosenPooled;
+  const recBest = rc.tried.reduce((a, b) => (Math.min(b.aucA, b.aucB) > Math.min(a.aucA, a.aucB) ? b : a), rc.tried[0]);
   app.innerHTML = `<div class="wrap">
   <header class="top">
-    <div class="logo">TOKEN RADAR<span class="dot">.</span></div>
-    <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the product, with a costed verdict on every row.</div>
-    <div class="asof">snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</div>
+    <div class="dateline"><span>Vol. IX — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
+    <div class="logo">The Token Radar<span class="dot">.</span></div>
+    <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the downside-adjusted product, with a costed verdict on every row.</div>
   </header>
   <div class="rule"></div>
   <section class="stats" id="stats">${statCards()}</section>
@@ -147,7 +152,7 @@ function frame() {
   <div id="viewBoard">
     <div class="main">
       <div class="boardbox">
-        <div class="legend">Rank is on expected value = launch value × record. The small span under a rank is where the row’s own P25–P75 range reaches. Click a row for its receipt, range and plan.</div>
+        <div class="legend">Rank is on the downside-adjusted product = launch value × record × the row’s category downside factor; the unadjusted product is printed in each receipt. The small span under a rank is where the row’s own P25–P75 range reaches. Click a row for its receipt, range and plan.</div>
         <div class="tablescroll"><table class="board fixed"><colgroup><col style="width:4.5%"><col style="width:19%"><col style="width:7.5%"><col style="width:6%"><col style="width:9.5%"><col style="width:9.5%"><col style="width:12.5%"><col style="width:13.5%"><col style="width:18%"></colgroup><thead><tr>
           <th class="sortable" data-s="rank">#</th><th>Protocol</th>
           <th class="sortable hideS" data-s="tvl">TVL</th><th class="sortable" data-s="odds">Record</th>
@@ -173,7 +178,7 @@ function frame() {
     <div class="tables three">
       <div class="tscroll"><table><caption>Value model — typical miss (×) vs the flat multiple</caption>
         <tr><th>Test</th><th>Model</th><th>Flat</th></tr>
-        <tr><td>Hash holdouts, pooled (${F.split.holdA + F.split.holdB} peers)</td><td><b>×${miss(F.chosenPooled.medAbsLogErr)}</b></td><td>—</td></tr>
+        <tr><td>Hash holdouts, pooled (${F.split.holdA + F.split.holdB} peers)</td><td><b>×${miss(shipPooled.medAbsLogErr)}</b></td><td>—</td></tr>
         <tr><td>Leave-one-out (${F.loo.n} peers)</td><td><b>×${F.loo.shipMiss.toFixed(2)}</b></td><td>×${F.loo.flatMiss.toFixed(2)}</td></tr>
         <tr><td>Walk-forward (${F.walkForward.nOlder} older → ${F.walkForward.nNewer} newer)</td><td><b>×${F.walkForward.shipMiss.toFixed(2)}</b></td><td>×${F.walkForward.flatMiss.toFixed(2)}</td></tr>
       </table></div>
@@ -193,7 +198,9 @@ function frame() {
     <p>The record by tokenless age, from the snapshot itself — of dated protocols, the share already trading a token:
     ${F.ageRecord.map((b) => `<b>${esc(b.band)}</b> ${PC(b.share)} (${b.tokened}/${b.n})`).join(' · ')} · ${F.ageRecordUndated} undated.
     The ln(1 + years) age challenger kept [${F.oddsV3Kept.join(', ')}] at AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)} against the shipped run’s raw ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} — it needed +0.003 on <b>both</b> holdouts, so raw years ships and the challenger is printed here as tested and rejected.</p>
-    <p><b>v8’s three tests, on the same splits.</b> Record calibration: per-category offsets fitted on the training split alone took the record to AUC <b>${ct.catAucA.toFixed(3)}/${ct.catAucB.toFixed(3)}</b> from ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} raw, Brier ${ct.catBrierA.toFixed(3)}/${ct.catBrierB.toFixed(3)} against ${ct.rawBrierA.toFixed(3)}/${ct.rawBrierB.toFixed(3)} — over the +0.003-on-both bar with Brier better on both, so the offsets ship and every record on this page carries them. The isotonic band map reached AUC ${ct.isoAucA.toFixed(3)}/${ct.isoAucB.toFixed(3)}, Brier ${ct.isoBrierA.toFixed(3)}/${ct.isoBrierB.toFixed(3)}: a monotone remap cannot reorder the logistic’s ranking, and a Brier gain alone does not pass the bar — tested and rejected. Direct expected value: one model fitted on realized value (a launched peer’s cap, a pre-token protocol’s zero; ${et.n} protocols, ${et.excluded} named-but-unpriceable tokens set aside) beat the two-stage product on the headline holdouts — worst ρ ${Math.min(et.dirRhoA, et.dirRhoB).toFixed(3)} vs ${Math.min(et.twoRhoA, et.twoRhoB).toFixed(3)}, worst median error ×${miss(Math.max(et.dirErrA, et.dirErrB))} vs ×${miss(Math.max(et.twoErrA, et.twoErrB))} — but among the ${et.launchedN} launched peers it ordered at ρ ${et.dirRhoLaunched.toFixed(3)} against the two-stage ${et.twoRhoLaunched.toFixed(3)} (median error ×${miss(et.dirErrLaunched)} vs ×${miss(et.twoErrLaunched)}): the record’s zeros did the winning, and this board ranks nothing but pre-token rows, so the two stages ship. Interactions: size × growth entered every design’s gate and category × growth slopes competed as design Cg; together they won their tournament at worst ρ ${v8t.worstRho.toFixed(3)} — with worst miss ×${miss(v8t.worstErr)} against the benchmark’s ×${miss(benchWorstErr)}. A trade, not a win: v7’s configuration ships unchanged.</p>
+    <p><b>v8’s tests, carried forward.</b> Record calibration shipped in v8 and stands: per-category offsets fitted on the training split alone took the record to AUC <b>${ct.catAucA.toFixed(3)}/${ct.catAucB.toFixed(3)}</b> from ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} raw, Brier ${ct.catBrierA.toFixed(3)}/${ct.catBrierB.toFixed(3)} against ${ct.rawBrierA.toFixed(3)}/${ct.rawBrierB.toFixed(3)}; the isotonic map (AUC ${ct.isoAucA.toFixed(3)}/${ct.isoAucB.toFixed(3)}) failed the bar, as a monotone remap must. Direct expected value still loses where it matters: among the ${et.launchedN} launched holdout peers it orders at ρ ${et.dirRhoLaunched.toFixed(3)} against the two-stage ${et.twoRhoLaunched.toFixed(3)}, so the two stages ship. The v8 interaction tournament (Cg won at worst ρ ${v8t.worstRho.toFixed(3)}, worst miss ×${miss(v8t.worstErr)} against the benchmark’s ×${miss(benchWorstErr)}) was a trade, not a win, and changed nothing.</p>
+    <p><b>v9’s record tests.</b> Category × age-band offsets — the shipped offsets refined per age band inside each category, shrunk toward the category offset — reached AUC ${ct.caAucA.toFixed(3)}/${ct.caAucB.toFixed(3)}, Brier ${ct.caBrierA.toFixed(3)}/${ct.caBrierB.toFixed(3)}: over the gate’s bar on both holdouts, but its worst-holdout Brier gain over the shipped offsets sits inside the 0.001 displacement margin, so the simpler map keeps the ship and the refinement is printed as tested, not taken. Recency weighting — the record refit with train peers decayed by snapshot-relative age — failed the same gate at all three half-lives (best: ${recBest.hl} days, AUC ${recBest.aucA.toFixed(3)}/${recBest.aucB.toFixed(3)} against the shipped ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)}): what it gains on one holdout it returns on the other. The deterministic stump ensemble (${bt.rounds} rounds of stumps over growth, age, size, category rate and chains) reached AUC ${bt.aucA.toFixed(3)}/${bt.aucB.toFixed(3)} with walk-forward Brier ${bt.wfBrier.toFixed(3)} against the shipped ${F.oddsBrier.walkForward.toFixed(3)} — beaten on every leg, so the record ships as ${esc(F.recordName)}.</p>
+    <p><b>v9’s value and ranking tests.</b> Design M, the L1 regression that has sat in every tournament since v5, scores worst-holdout ρ ${v9t.mWorstRho.toFixed(3)} alone; added as a third member beside the shipped pair it reaches ρ ${v9t.ensWorstRho.toFixed(3)} with worst miss ×${miss(v9t.ensWorstErr)} — the error improves, the ranking regresses, and the no-regression rule refuses it. The winsorized pair — the shipped Huber and ridge members refit on a target clipped at the train split’s own 5th/95th percentiles — ties the benchmark’s worst ρ (${v9t.clipWorstRho.toFixed(3)} against ${benchWorstRho.toFixed(3)}) and beats its worst miss (×${miss(v9t.clipWorstErr)} against ×${miss(benchWorstErr)}): no regression and one strict improvement, so the winsorized pair ships and prices this board, under the gate stated before the test ran; the shipped pair’s own ladders are the ones in the table above. The ranking test: on each holdout, the top 20 by the plain product captured ${M(rt.plainA)} / ${M(rt.plainB)} of realized value; the downside-adjusted product captured <b>${M(rt.riskA)} / ${M(rt.riskB)}</b> — more on both, so this board ranks on the adjusted product and prints the plain one in every receipt as the cross-check.</p>
   </section>
 
   <details class="strip">
@@ -202,7 +209,7 @@ function frame() {
   </details>
 
   <footer class="foot">
-    <p><b>How a row is priced.</b> <span class="fn">buildRadar()</span> fits the value model on the snapshot’s own tokened peers (treatment ${F.treatment}: ${esc((F.treatments.find((t) => t.id === F.treatment) || {}).name || '')}, ${F.peers} peers) and the record on all ${F.oddsUniverse} protocols. Launch value = TVL × exp(Σ fitted components); record = the gated logistic’s probability${ct.shipped === 'category offsets' ? ', remapped by the per-category offsets that passed v8’s calibration gate (fitted on the training split; the gate and its numbers are in the evidence band above)' : ''}; implied value = launch value × record. <span class="fn">scenarioVerdict()</span>: expected drop = record × drop share × launch value × deposit ÷ TVL; net = drop − (plan setup + weekly × weeks) − deposit × 4% × weeks ÷ 52. Farm at net ≥ $25, Thin above $0, else Skip. <span class="fn">planFor()</span> writes each plan from the row’s own category, chains, TVL tier, age and range — its hours and costs are the plan’s own step figures, totalled. No protocol is named, scored or priced by hand; two runs of the program write the same bytes.</p>
+    <p><b>How a row is priced.</b> <span class="fn">buildRadar()</span> fits the value model on the snapshot’s own tokened peers (treatment ${F.treatment}: ${esc((F.treatments.find((t) => t.id === F.treatment) || {}).name || '')}, ${F.peers} peers) and the record on all ${F.oddsUniverse} protocols. Launch value = TVL × exp(Σ fitted components)${v9t.shipped === 'winsorized pair' ? ' — the shipped members are v9’s winsorized pair, the Huber and ridge fits on a target clipped at the train split’s own 5th/95th percentiles, which passed the no-regression gate in the evidence band above' : ''}; record = ${esc(F.recordName)}; implied value = launch value × record${rt.shipped ? ' × the row’s category downside factor (the P25/P50 of the model’s held-out residuals in its category, shrunk toward the global factor) — the adjustment that captured more realized value on both holdouts in v9’s ranking test; the plain product is printed in each receipt as the cross-check' : ''}. <span class="fn">scenarioVerdict()</span>: expected drop = record × drop share × launch value × deposit ÷ TVL; net = drop − (plan setup + weekly × weeks) − deposit × 4% × weeks ÷ 52. Farm at net ≥ $25, Thin above $0, else Skip. <span class="fn">planFor()</span> writes each plan from the row’s own category, chains, TVL tier, age and range — its hours and costs are the plan’s own step figures, totalled. No protocol is named, scored or priced by hand; two runs of the program write the same bytes.</p>
   </footer>
   </div>`;
 }
@@ -255,6 +262,7 @@ function peerStrip(r) {
 function renderDetail() {
   const r = R.rows.find((x) => x.slug === state.sel) || R.rows[0];
   const v = vOf(r);
+  const rankAdj = F.rankTest.shipped && r.twostage_ev_usd !== null;
   const comps = r.components.map((c) => `<tr><td>${esc(c.label)}</td><td>×${c.factor.toFixed(3)}</td></tr>`).join('');
   const lo = Math.log(r.launch_p10), hi = Math.log(r.launch_p90);
   const pos = (x) => ((Math.log(Math.max(x, 1)) - lo) / Math.max(hi - lo, 0.01) * 100).toFixed(1);
@@ -264,14 +272,16 @@ function renderDetail() {
   document.getElementById('detail').innerHTML = `
     <h3>${esc(r.name)}${r.watchlist ? '<span class="wl">watchlist</span>' : ''}</h3>
     <div class="sub">${esc(r.category || 'Uncategorized')} · ${esc(r.chains.join(', ') || '—')} · rank ${r.rank} of ${R.rows.length} (range ${r.rank_lo}–${r.rank_hi})</div>
-    <div class="bigval"><span class="lab">Implied value — launch value × record</span>${M(r.implied_value_usd)}</div>
+    <div class="bigval"><span class="lab">Implied value — launch value × record${rankAdj ? ' × downside factor' : ''}</span>${M(r.implied_value_usd)}</div>
     <h4>The receipt — two stages, nothing hidden</h4>
     <table class="receipt">
       <tr><td>TVL (snapshot)</td><td>${M(r.tvl_usd)}</td></tr>
       ${comps}
       <tr class="tot"><td>fitted multiple</td><td>×${r.multiple.toFixed(3)}</td></tr>
       <tr class="stage"><td>if it launches at the fitted multiple</td><td>${M(r.launch_value_usd)}</td></tr>
-      <tr><td>× launch record (${F.oddsKept.join(' + ')}${F.calTest.shipped === 'category offsets' ? ' + category offsets' : ''})</td><td>${PC(r.odds)}</td></tr>
+      <tr><td>× launch record (${esc(F.recordName)})</td><td>${PC(r.odds)}</td></tr>
+      ${rankAdj ? `<tr><td>plain product (the cross-check)</td><td>${M(r.twostage_ev_usd)}</td></tr>
+      <tr><td>× downside factor (category P25/P50)</td><td>×${r.downside_factor.toFixed(3)}</td></tr>` : ''}
       <tr class="tot"><td>implied value</td><td>${M(r.implied_value_usd)}</td></tr>
     </table>
     <h4>Calibrated range — launch value</h4>
@@ -385,7 +395,7 @@ function renderTournament() {
   const termPills = (terms) => terms.map((t) => `<span class="pill ${t.kept ? 'kept' : 'drop'}" title="drop A ${t.dropA.toFixed(3)} · B ${t.dropB.toFixed(3)}">${esc(t.term)}</span>`).join(' ');
   const placebo = F.placebo.map((p) => `<tr><td>${esc(p.design)} + another row’s growth</td><td>${d3(p.baseRhoA)}/${d3(p.baseRhoB)}</td><td>${d3(p.withRhoA)}/${d3(p.withRhoB)}</td><td>×${miss(p.baseErrA)}/×${miss(p.baseErrB)}</td><td>×${miss(p.withErrA)}/×${miss(p.withErrB)}</td><td>${p.rejected ? 'rejected' : 'KEPT'}</td></tr>`).join('');
   document.getElementById('tournament').innerHTML = `
-  <p>The value tournament ran under three treatments of the peer record; the treatment whose winner ranked its worst held-out set best shipped (<b>${F.treatment}</b>). Every design faced the same pre-stated gate: a term is kept only if removing it worsens <b>both</b> held-out sets (Spearman drop ≥ 0.005 or median error rise ≥ 0.02 in log space). The shipped configuration is <b>${esc(F.chosenDesign)}</b> (${F.chosenMembers.map(esc).join(' + ')}), kept terms ${F.keptTerms.map(esc).join(', ') || '—'}; the hand-set v3 model it replaced scored ρ ${d3(Math.min(F.v3HoldA.spearman, F.v3HoldB.spearman))} worst-holdout.</p>
+  <p>The value tournament ran under three treatments of the peer record; the treatment whose winner ranked its worst held-out set best shipped (<b>${F.treatment}</b>). Every design faced the same pre-stated gate: a term is kept only if removing it worsens <b>both</b> held-out sets (Spearman drop ≥ 0.005 or median error rise ≥ 0.02 in log space). The shipped configuration is <b>${esc(F.chosenDesign)}</b> (${F.chosenMembers.map(esc).join(' + ')}), kept terms ${F.keptTerms.map(esc).join(', ') || '—'}; the hand-set v3 model it replaced scored ρ ${d3(Math.min(F.v3HoldA.spearman, F.v3HoldB.spearman))} worst-holdout.${F.valueV9.shipped !== 'none' ? ` v9’s gated value tests then replaced the pair with the ${esc(F.valueV9.shipped)} (${F.valueV9.shipMembers.map(esc).join(' + ')}) under the no-regression rule in the evidence band — that is the configuration that prices the board.` : ' v9’s gated value tests left it unchanged.'}</p>
   <div class="tables one"><div class="tscroll"><table><caption>Peer treatments — train / holdout A / holdout B</caption>
   <tr><th>Treatment</th><th>Peers</th><th>Split</th><th>Worst ρ</th><th>Worst miss</th><th>Winner</th></tr>${treatments}</table></div></div>
   <div class="tables one"><div class="tscroll"><table><caption>Designs on the shipped treatment — held-out Spearman ρ and typical miss</caption>
