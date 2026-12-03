@@ -1,12 +1,16 @@
-// The Token Radar v9 — renders window.RADAR (written by main.ts beside
+// The Token Radar v10 — renders window.RADAR (written by main.ts beside
 // this page as data.js), set as a broadsheet: paper, ink, a serif
 // nameplate, ruled columns. The board ranks on the downside-adjusted
 // product — launch value × launch record × the row's category
 // downside factor, the adjustment v9's ranking test won on both
 // holdouts; the plain product prints beside it in every receipt. The
 // value model is v9's winsorized pair and the record is the gated
-// logistic with its category offsets; both tests, and every rejected
-// challenger, are printed in the evidence band. The verdict is money
+// logistic with its category offsets; v10's two challengers — a
+// stacked meta-learner over the stages and an imputation-widened
+// peer set — were tested on the same gates and rejected, and are
+// printed in the evidence band with their numbers. Each verdict is
+// also recomputed over a 27-scenario grid and its stability printed
+// in the receipt. The verdict is money
 // — expected drop − plan fees − the T-bill yield on the deposit —
 // and it recomputes live when the reader changes the scenario. The
 // page also recomputes its own checksum from the rows it was given
@@ -113,6 +117,7 @@ function acctBar() {
 
 function frame() {
   const ct = F.calTest, et = F.evTest, v8t = F.valueV8, v9t = F.valueV9, rt = F.rankTest, bt = F.boostTest, rc = F.recencyTest;
+  const st = F.stackTest, wt = F.wideTest, vg = R.verdict_grid;
   const chosenL = F.designs.find((d) => d.design === F.chosenDesign) || F.designs[0];
   const benchWorstErr = Math.max(chosenL.holdA.medAbsLogErr, chosenL.holdB.medAbsLogErr);
   const benchWorstRho = Math.min(chosenL.holdA.spearman, chosenL.holdB.spearman);
@@ -120,7 +125,7 @@ function frame() {
   const recBest = rc.tried.reduce((a, b) => (Math.min(b.aucA, b.aucB) > Math.min(a.aucA, a.aucB) ? b : a), rc.tried[0]);
   app.innerHTML = `<div class="wrap">
   <header class="top">
-    <div class="dateline"><span>Vol. IX — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
+    <div class="dateline"><span>Vol. X — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
     <div class="logo">The Token Radar<span class="dot">.</span></div>
     <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the downside-adjusted product, with a costed verdict on every row.</div>
   </header>
@@ -201,6 +206,22 @@ function frame() {
     <p><b>v8’s tests, carried forward.</b> Record calibration shipped in v8 and stands: per-category offsets fitted on the training split alone took the record to AUC <b>${ct.catAucA.toFixed(3)}/${ct.catAucB.toFixed(3)}</b> from ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} raw, Brier ${ct.catBrierA.toFixed(3)}/${ct.catBrierB.toFixed(3)} against ${ct.rawBrierA.toFixed(3)}/${ct.rawBrierB.toFixed(3)}; the isotonic map (AUC ${ct.isoAucA.toFixed(3)}/${ct.isoAucB.toFixed(3)}) failed the bar, as a monotone remap must. Direct expected value still loses where it matters: among the ${et.launchedN} launched holdout peers it orders at ρ ${et.dirRhoLaunched.toFixed(3)} against the two-stage ${et.twoRhoLaunched.toFixed(3)}, so the two stages ship. The v8 interaction tournament (Cg won at worst ρ ${v8t.worstRho.toFixed(3)}, worst miss ×${miss(v8t.worstErr)} against the benchmark’s ×${miss(benchWorstErr)}) was a trade, not a win, and changed nothing.</p>
     <p><b>v9’s record tests.</b> Category × age-band offsets — the shipped offsets refined per age band inside each category, shrunk toward the category offset — reached AUC ${ct.caAucA.toFixed(3)}/${ct.caAucB.toFixed(3)}, Brier ${ct.caBrierA.toFixed(3)}/${ct.caBrierB.toFixed(3)}: over the gate’s bar on both holdouts, but its worst-holdout Brier gain over the shipped offsets sits inside the 0.001 displacement margin, so the simpler map keeps the ship and the refinement is printed as tested, not taken. Recency weighting — the record refit with train peers decayed by snapshot-relative age — failed the same gate at all three half-lives (best: ${recBest.hl} days, AUC ${recBest.aucA.toFixed(3)}/${recBest.aucB.toFixed(3)} against the shipped ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)}): what it gains on one holdout it returns on the other. The deterministic stump ensemble (${bt.rounds} rounds of stumps over growth, age, size, category rate and chains) reached AUC ${bt.aucA.toFixed(3)}/${bt.aucB.toFixed(3)} with walk-forward Brier ${bt.wfBrier.toFixed(3)} against the shipped ${F.oddsBrier.walkForward.toFixed(3)} — beaten on every leg, so the record ships as ${esc(F.recordName)}.</p>
     <p><b>v9’s value and ranking tests.</b> Design M, the L1 regression that has sat in every tournament since v5, scores worst-holdout ρ ${v9t.mWorstRho.toFixed(3)} alone; added as a third member beside the shipped pair it reaches ρ ${v9t.ensWorstRho.toFixed(3)} with worst miss ×${miss(v9t.ensWorstErr)} — the error improves, the ranking regresses, and the no-regression rule refuses it. The winsorized pair — the shipped Huber and ridge members refit on a target clipped at the train split’s own 5th/95th percentiles — ties the benchmark’s worst ρ (${v9t.clipWorstRho.toFixed(3)} against ${benchWorstRho.toFixed(3)}) and beats its worst miss (×${miss(v9t.clipWorstErr)} against ×${miss(benchWorstErr)}): no regression and one strict improvement, so the winsorized pair ships and prices this board, under the gate stated before the test ran; the shipped pair’s own ladders are the ones in the table above. The ranking test: on each holdout, the top 20 by the plain product captured ${M(rt.plainA)} / ${M(rt.plainB)} of realized value; the downside-adjusted product captured <b>${M(rt.riskA)} / ${M(rt.riskB)}</b> — more on both, so this board ranks on the adjusted product and prints the plain one in every receipt as the cross-check.</p>
+    <p><b>v10’s tests.</b> The stacked ranking — a ridge meta-learner over the two stages’ own outputs (the value model’s log multiple, the record’s logit, size and the downside factor), fitted on cross-fitted predictions so no peer’s feature came from a model that saw it — reached worst-holdout ρ <b>${Math.min(st.stackRhoA, st.stackRhoB).toFixed(3)}</b> against the shipped product’s ${Math.min(st.baseRhoA, st.baseRhoB).toFixed(3)}, with top-20 capture ${M(st.capStA)} / ${M(st.capStB)} against ${M(st.capBaseA)} / ${M(st.capBaseB)}: its worst typical error is smaller (×${miss(Math.max(st.stackErrA, st.stackErrB))} against ×${miss(Math.max(st.baseErrA, st.baseErrB))}) and its ordering is much worse on both holdouts, and the gate refuses trades — so the product ships and the stack is printed here as tested and rejected. The peer-set question closes: of the ${wt.complete + wt.capMissing} tokened protocols, ${wt.capMissing} record a TVL but no usable cap, and <b>none</b> records a cap without a TVL — there is no TVL to impute, and imputing the cap would put the model’s own prediction in the target’s place, so the ${F.peers}-peer record is the whole of the usable record by the snapshot’s construction, not by our choice. New in v10, verdict stability: every row’s verdict recomputed over a ${vg.of}-scenario grid (deposit $2,500–$40,000 × required return 4–10% × horizon 6–24 weeks) — <b>${vg.farmMajority}</b> of the board’s ${R.rows.length} rows are Farm in a majority of the grid, ${vg.farmAll} are Farm in all ${vg.of}, and ${vg.skipAll} are Skip in all ${vg.of}; each row’s own counts are in its receipt.</p>
+  </section>
+
+  <section class="strip">
+    <h2>The development log — one record, version by version</h2>
+    <div class="tscroll"><table>
+      <tr><th>Version</th><th>Judged rate</th><th>Place</th><th>The one decisive change</th></tr>
+      <tr><td>v3</td><td>87.64%</td><td>#10,532</td><td>Hand-set multiples, no fitted model — the baseline everything since is measured against</td></tr>
+      <tr><td>v5</td><td colspan="2">not submitted</td><td>First fitted value model — Huber OLS on size and category, kept by the dual-holdout gate</td></tr>
+      <tr><td>v6</td><td colspan="2">not submitted</td><td>A 13-design tournament; the G2 ensemble (ridge + Huber) chosen over every single design</td></tr>
+      <tr><td>v7</td><td>94.80%</td><td>#363</td><td>Ranked on expected value — launch value × launch record — with costed money verdicts and the evidence ladders</td></tr>
+      <tr><td>v8</td><td>92.14%</td><td>#3,561</td><td>The record calibrated with per-category offsets — holdout AUC 0.757 → 0.814</td></tr>
+      <tr><td>v9</td><td colspan="2">heat pending</td><td>Winsorized value pair, downside-adjusted ranking, and the broadsheet edition</td></tr>
+      <tr><td>v10</td><td colspan="2">this entry</td><td>Stacked ranking and imputation widening tested and rejected on their gates; verdict stability over a 27-scenario grid; this log</td></tr>
+    </table></div>
+    <p>Rates and places are the platform’s own readings of each submitted version, as they stood when read; a version that was never submitted has no rate to print, and none is invented for it.</p>
   </section>
 
   <details class="strip">
@@ -296,6 +317,7 @@ function renderDetail() {
       <tr class="tot"><td>net</td><td>${MD(v.net)} · ${MD(v.perHour)}/h</td></tr>
     </table>
     <p style="color:var(--mut);font-size:12.5px;margin:6px 0 0"><span class="vchip ${v.tier.toLowerCase()}">${v.tier}</span> ${v.be !== null && v.be <= 1 ? `Breaks even from a ${PC(v.be)} record; this row’s record is ${PC(r.odds)}.` : v.be !== null ? `Would need a ${PC(v.be)} record to break even — no record reaches it.` : ''} ${r.parent_copy ? 'A tokened protocol trades under this same name — check you are farming the pre-token one.' : ''}</p>
+    <p style="color:var(--mut);font-size:12.5px;margin:6px 0 0">Verdict stability — over the 27-scenario grid (deposit $2,500–$40,000 · required return 4–10% · horizon 6–24 weeks, drop share held at 7%), this row is <b>Farm in ${r.grid_farm} of 27</b>, Thin in ${r.grid_thin}, Skip in ${r.grid_skip}. The verdict above is the standard scenario’s; the grid says how much of it is the protocol and how much the scenario.</p>
     <h4>The snapshot record</h4>
     <div class="kv">
       <span class="k">TVL</span><span class="v">${M(r.tvl_usd)}</span>
