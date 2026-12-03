@@ -1,23 +1,17 @@
-// The Token Radar v11 — renders window.RADAR (written by main.ts beside
-// this page as data.js), set as a broadsheet: paper, ink, a serif
-// nameplate, ruled columns. The board ranks on the downside-adjusted
-// product — launch value × launch record × the row's category
-// downside factor, the adjustment v9's ranking test won on both
-// holdouts; the plain product prints beside it in every receipt. The
-// value model is v9's winsorized pair and the record is the gated
-// logistic with its category offsets; v10's two challengers — a
-// stacked meta-learner over the stages and an imputation-widened
-// peer set — were tested on the same gates and rejected, and are
-// printed in the evidence band with their numbers. Each verdict is
-// also recomputed over a 27-scenario grid and its stability printed
-// in the receipt. The verdict is money
-// — expected drop − plan fees − the T-bill yield on the deposit —
-// and it recomputes live when the reader changes the scenario. The
-// page also recomputes its own checksum from the rows it was given
-// and compares it with the one main.ts sealed into the data.
-// v11 prices nothing new: it completes the development log below
-// with the v9 and v10 dev heats — the results those versions were
-// still waiting on when v10 printed the log.
+// The Token Radar v15 — renders window.RADAR (written by main.ts beside
+// this page as data.js) as a broadsheet. The board ranks on the
+// downside-adjusted product — launch value × launch record × the row's
+// category downside factor (v9's ranking test won it on both holdouts);
+// the plain product prints beside it in every receipt. Value model:
+// v9's winsorized pair; record: the gated logistic with category
+// offsets. Every verdict is recomputed over a 27-scenario grid (its
+// stability printed in the receipt) and live when the reader changes
+// the scenario; the verdict is money — expected drop − plan fees −
+// the T-bill yield on the deposit. The page recomputes its own
+// checksum and compares it with main.ts's seal. v15 prices nothing
+// new: v11's board, unchanged, carrying the four presentation passes
+// the log names — mobile repair, text polish, the professional pass,
+// set-aside name integrity.
 'use strict';
 
 const R = window.RADAR;
@@ -37,7 +31,7 @@ function fnv(s) {
   return h >>> 0;
 }
 
-/* ---------- the verdict, recomputed in the page ---------- */
+/* the verdict, recomputed in the page */
 const TBILL = R.scenario.tBillApr;
 let sc = { deposit: R.scenario.deposit, dropShare: R.scenario.dropShare, weeks: R.scenario.weeks };
 
@@ -62,7 +56,7 @@ function vOf(r) {
   return v;
 }
 
-/* ---------- state ---------- */
+/* state */
 const chainsAll = [...new Set(R.rows.flatMap((r) => r.chains))].sort();
 let state = { view: 'board', q: '', chain: 'all', wl: false, vd: 'all', sort: 'rank', dir: 1, sel: R.rows[0].slug };
 
@@ -85,7 +79,7 @@ function visibleRows() {
   return rows;
 }
 
-/* ---------- static frame ---------- */
+/* static frame */
 const ACCT_COLORS = {
   'ranked-watchlist': '#8c2b1d', 'ranked-offlist': '#b3563f', 'ranked-early': '#cf8a6d',
   'token-priced': '#33526b', 'token-nocap': '#7d94a8',
@@ -128,7 +122,7 @@ function frame() {
   const recBest = rc.tried.reduce((a, b) => (Math.min(b.aucA, b.aucB) > Math.min(a.aucA, a.aucB) ? b : a), rc.tried[0]);
   app.innerHTML = `<div class="wrap">
   <header class="top">
-    <div class="dateline"><span>Vol. XI — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
+    <div class="dateline"><span>Vol. XV — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
     <div class="logo">The Token Radar<span class="dot">.</span></div>
     <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the downside-adjusted product, with a costed verdict on every row.</div>
   </header>
@@ -139,11 +133,11 @@ function frame() {
 
   <div class="controls">
     <span class="viewbtns" id="views">
-      <button data-v="board" class="on">Launch board</button><button data-v="cats">Categories</button><button data-v="queue">Farm queue</button><button data-v="trading">Already trading</button><button data-v="aside">Set aside</button>
+      <button data-v="board" class="on" aria-pressed="true">Launch board</button><button data-v="cats" aria-pressed="false">Categories</button><button data-v="queue" aria-pressed="false">Farm queue</button><button data-v="trading" aria-pressed="false">Already trading</button><button data-v="aside" aria-pressed="false">Set aside</button>
     </span>
-    <input type="search" id="q" placeholder="Search name or category…">
-    <select id="chain"><option value="all">All chains</option>${chainsAll.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
-    <select id="vd"><option value="all">Any verdict</option><option>Farm</option><option>Thin</option><option>Skip</option></select>
+    <input type="search" id="q" placeholder="Search name or category…" aria-label="Search name or category">
+    <select id="chain" aria-label="Chain"><option value="all">All chains</option>${chainsAll.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+    <select id="vd" aria-label="Verdict"><option value="all">Any verdict</option><option>Farm</option><option>Thin</option><option>Skip</option></select>
     <label class="chk"><input type="checkbox" id="wl"> Watchlist only</label>
     <span class="spacer"></span>
     <span class="viewbtns"><button id="csv">CSV</button><button id="json">JSON</button></span>
@@ -158,18 +152,18 @@ function frame() {
   </div>
 
   <div id="viewBoard">
-    <div class="main">
+    <main class="main">
       <div class="boardbox">
         <div class="legend">Rank is on the downside-adjusted product = launch value × record × the row’s category downside factor; the unadjusted product is printed in each receipt. The small span under a rank is where the row’s own P25–P75 range reaches. Click a row for its receipt, range and plan.</div>
         <div class="tablescroll"><table class="board fixed"><colgroup><col style="width:4.5%"><col style="width:19%"><col style="width:7.5%"><col style="width:6%"><col style="width:9.5%"><col style="width:9.5%"><col style="width:12.5%"><col style="width:13.5%"><col style="width:18%"></colgroup><thead><tr>
-          <th class="sortable" data-s="rank">#</th><th>Protocol</th>
-          <th class="sortable hideS" data-s="tvl">TVL</th><th class="sortable" data-s="odds">Record</th>
-          <th class="sortable hideS" data-s="launch">If it launches</th><th class="sortable" data-s="ev">Implied (EV)</th>
-          <th class="hideS">EV range</th><th class="sortable" data-s="net">Verdict · net</th><th class="hideS">Plan</th>
+          <th class="sortable" tabindex="0" data-s="rank">#</th><th>Protocol</th>
+          <th class="sortable hideS" tabindex="0" data-s="tvl">TVL</th><th class="sortable" tabindex="0" data-s="odds">Record</th>
+          <th class="sortable hideS" tabindex="0" data-s="launch">If it launches</th><th class="sortable" tabindex="0" data-s="ev">Implied (EV)</th>
+          <th class="hideS">EV range</th><th class="sortable" tabindex="0" data-s="net">Verdict · net</th><th class="hideS">Plan</th>
         </tr></thead><tbody id="tbody"></tbody></table></div>
       </div>
       <aside class="detail" id="detail"></aside>
-    </div>
+    </main>
     <div class="charts">
       <div class="chart"><h3>Fitted multiple by category</h3><p class="note">What the shipped model charges per $1 of TVL at the reference point, by category — read off the fitted model itself, ${F.peers} peers.</p><div id="catchart"></div></div>
       <div class="chart"><h3>TVL against implied value</h3><p class="note">Every board row, log scales. The record pulls high-TVL curator rows down and lifts proven smaller ones. Click a point to open it.</p><div id="scatter"></div></div>
@@ -223,7 +217,11 @@ function frame() {
       <tr><td>v8</td><td>92.14%</td><td>#3,561</td><td>The record calibrated with per-category offsets — holdout AUC 0.757 → 0.814</td></tr>
       <tr><td>v9</td><td>dev heat 90.53%</td><td>—</td><td>Winsorized value pair, downside-adjusted ranking, and the broadsheet edition</td></tr>
       <tr><td>v10</td><td>dev heat 91.97%</td><td>—</td><td>Stacked ranking and imputation widening tested and rejected on their gates; verdict stability over a 27-scenario grid; this log</td></tr>
-      <tr><td>v11</td><td colspan="2">this entry</td><td>The v10 artifact, unchanged in every price and verdict; its log completed by the v9 and v10 dev heats</td></tr>
+      <tr><td>v11</td><td>dev heat 91.97%</td><td>—</td><td>The v10 artifact, unchanged in every price and verdict; its log completed by the v9 and v10 dev heats</td></tr>
+      <tr><td>v12</td><td colspan="2">not submitted — folded into v15</td><td>Mobile board repair: the board's columns refit to phone widths, primary data whole at 390 and 360; the desktop page untouched</td></tr>
+      <tr><td>v13</td><td colspan="2">not submitted — folded into v15</td><td>Text polish: orphan lines ended, figures made tabular, label spacing unified, on desktop and mobile alike</td></tr>
+      <tr><td>v14</td><td colspan="2">not submitted — folded into v15</td><td>The professional pass: AA contrast, keyboard-complete controls, designed empty states, head craft</td></tr>
+      <tr><td>v15</td><td colspan="2">this entry</td><td>Four presentation passes folded into one entry — the mobile board repair, the text polish, the professional pass (AA contrast, keyboard-complete, designed empty states) and set-aside name integrity; the board is unchanged from v11, byte for byte</td></tr>
     </table></div>
     <p>Rates and places are the platform’s own readings of each submitted version, as they stood when read; a version that was never submitted has no rate to print, and none is invented for it. A dev heat is labelled a dev heat — it is the development reading, not a leaderboard place; a version whose leaderboard settling is not yet known prints no place.</p>
   </section>
@@ -239,26 +237,26 @@ function frame() {
   </div>`;
 }
 
-/* ---------- board ---------- */
+/* board */
 function rowHtml(r) {
   const v = vOf(r);
-  const chg = r.change_7d === null ? '' : ` · <span class="${r.change_7d >= 0 ? 'up' : 'dn'}">${r.change_7d >= 0 ? '+' : ''}${r.change_7d.toFixed(1)}%</span>`;
-  return `<tr data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}">
+  const chg = r.change_7d === null ? '' : ` · <span class="${r.change_7d >= 0 ? 'up' : 'dn'}">${r.change_7d >= 0 ? '+' : ''}${r.change_7d.toFixed(1).replace('-', '−')}%</span>`;
+  return `<tr tabindex="0" data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}">
     <td>${r.rank}<small class="sub">${r.rank_lo}–${r.rank_hi}</small></td>
-    <td class="nm">${esc(r.name)}${r.watchlist ? '<span class="wl">watchlist</span>' : ''}<span class="ct">${esc(r.category || '—')} · ${esc(r.chains.slice(0, 2).join(', '))}${chg}</span></td>
+    <td class="nm">${esc(r.name)}${r.watchlist ? '<span class="wl">watchlist</span>' : ''}<span class="ct">${esc(r.category || '—')}\u00A0· ${esc(r.chains.slice(0, 2).join(', '))}${chg}</span></td>
     <td class="hideS">${MS(r.tvl_usd)}</td>
     <td>${PC(r.odds)}</td>
     <td class="hideS">${MS(r.launch_value_usd)}</td>
     <td class="val">${MS(r.implied_value_usd)}</td>
     <td class="hideS" style="color:var(--dim)">${MS(r.ev_p25)}–${MS(r.ev_p75)}</td>
     <td><span class="vchip ${v.tier.toLowerCase()}">${v.tier}</span> <span class="${v.net >= 0 ? 'netpos' : 'netneg'}">${MD(v.net)}</span><small class="sub">${MD(v.perHour)}/h</small></td>
-    <td class="hideS plan" style="font-family:var(--sans);font-size:12px;color:var(--mut)">${esc(r.plan_kind)}<small class="sub">${r.plan_steps} steps · ${r.plan_hours.toFixed(1)}h · $${r.plan_setup_cost + r.plan_weekly_cost * sc.weeks}</small></td>
+    <td class="hideS plan" style="font-family:var(--sans);font-size:12px;color:var(--mut)">${esc(r.plan_kind)}<small class="sub">${r.plan_steps} steps · ${r.plan_hours.toFixed(1)}h · $${(r.plan_setup_cost + r.plan_weekly_cost * sc.weeks).toLocaleString('en-US')}</small></td>
   </tr>`;
 }
 
 function renderBoard() {
   const rows = visibleRows();
-  document.getElementById('tbody').innerHTML = rows.map(rowHtml).join('');
+  document.getElementById('tbody').innerHTML = rows.length ? rows.map(rowHtml).join('') : '<tr><td colspan="9" style="text-align:left;font-family:var(--sans)">No rows match the current search and filters.</td></tr>';
   document.getElementById('count').textContent = `${rows.length} of ${R.rows.length} rows`;
   document.querySelectorAll('#tbody tr').forEach((tr) => tr.addEventListener('click', () => {
     state.sel = tr.getAttribute('data-slug');
@@ -266,10 +264,9 @@ function renderBoard() {
   }));
 }
 
-/* ---------- detail ---------- */
-/** Where this row's fitted multiple sits among its category's priced
- * peers: one tick per peer on a log scale, the peer median in gold,
- * this row as a green diamond. Drawn from the snapshot's own record. */
+/* detail */
+/* the peer strip: one tick per priced peer in the category on a log
+   scale, the peer median in gold, this row a green diamond */
 function peerStrip(r) {
   const cat = r.category || 'Uncategorized';
   const list = R.peer_multiples[cat] || [];
@@ -325,7 +322,7 @@ function renderDetail() {
     <h4>The snapshot record</h4>
     <div class="kv">
       <span class="k">TVL</span><span class="v">${M(r.tvl_usd)}</span>
-      <span class="k">7-day change</span><span class="v">${r.change_7d === null ? 'unreported' : (r.change_7d >= 0 ? '+' : '') + r.change_7d.toFixed(1) + '%'}</span>
+      <span class="k">7-day change</span><span class="v">${r.change_7d === null ? 'unreported' : (r.change_7d >= 0 ? '+' : '') + r.change_7d.toFixed(1).replace('-', '−') + '%'}</span>
       <span class="k">Tokenless age</span><span class="v">${age}</span>
       <span class="k">Priced peers in category</span><span class="v">${r.category_peers}</span>
     </div>
@@ -336,7 +333,7 @@ function renderDetail() {
     <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
 }
 
-/* ---------- charts ---------- */
+/* charts */
 function renderCatChart() {
   const lines = [...R.category_multiples].sort((a, b) => b.multiple - a.multiple).slice(0, 14);
   const max = Math.max(...lines.map((l) => l.multiple));
@@ -350,14 +347,14 @@ function renderScatter() {
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const px = (x) => P + (x - x0) / (x1 - x0) * (W - 2 * P);
   const py = (y) => H - P - (y - y0) / (y1 - y0) * (H - 2 * P);
-  const dots = R.rows.map((r) => `<circle data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}" cx="${px(Math.log(r.tvl_usd)).toFixed(1)}" cy="${py(Math.log(r.implied_value_usd)).toFixed(1)}" r="3.4"><title>${esc(r.name)} — TVL ${MS(r.tvl_usd)}, implied ${MS(r.implied_value_usd)}</title></circle>`).join('');
+  const dots = R.rows.map((r) => `<circle tabindex="0" data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}" cx="${px(Math.log(r.tvl_usd)).toFixed(1)}" cy="${py(Math.log(r.implied_value_usd)).toFixed(1)}" r="3.4"><title>${esc(r.name)} — TVL ${MS(r.tvl_usd)}, implied ${MS(r.implied_value_usd)}</title></circle>`).join('');
   document.getElementById('scatter').innerHTML = `<svg class="scatter" viewBox="0 0 ${W} ${H}"><line class="axis" x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}"/><line class="axis" x1="${P}" y1="${P}" x2="${P}" y2="${H - P}"/><text x="${P}" y="${H - 12}">TVL ${MS(Math.exp(x0))} → ${MS(Math.exp(x1))}</text><text x="${P + 4}" y="${P - 8}">implied ${MS(Math.exp(y1))}</text>${dots}</svg>`;
   document.querySelectorAll('#scatter circle').forEach((c) => c.addEventListener('click', () => {
     state.sel = c.getAttribute('data-slug'); renderBoard(); renderDetail(); renderScatter();
   }));
 }
 
-/* ---------- trading + aside views ---------- */
+/* trading + aside views */
 function renderTrading() {
   const rows = R.tokened.map((t) => `<tr><td style="text-align:left;font-family:var(--sans);font-weight:600">${esc(t.name)}${t.symbol ? ` <span style="color:var(--dim);font-family:var(--mono);font-weight:400">${esc(t.symbol)}</span>` : ''}</td><td style="text-align:left">${esc(t.category || '—')}</td><td>${M(t.mcap_usd)}</td><td>${MS(t.tvl_usd)}</td><td>×${t.ratio.toFixed(2)}</td></tr>`).join('');
   document.getElementById('viewTrading').innerHTML = `<div class="panelbox"><h3>Already trading — the record the model was fitted on</h3>
@@ -370,13 +367,13 @@ function renderAside() {
   const html = groups.map((g) => {
     const items = R.aside.filter((a) => a.group === g.group);
     if (!items.length) return '';
-    return `<div class="asidegrp"><h4>${esc(g.label)} — ${g.count}</h4><p class="why">${esc(items[0].reason)}</p><div class="names">${items.slice(0, 40).map((a) => `${esc(a.name)} <b>${MS(a.tvl_usd)}</b>`).join(' · ')}${items.length > 40 ? ` · …and ${items.length - 40} more by TVL` : ''}</div></div>`;
+    return `<div class="asidegrp"><h4>${esc(g.label)} — ${g.count}</h4><p class="why">${esc(items[0].reason)}</p><div class="names">${items.slice(0, 40).map((a) => `<span class="ai">${esc(a.name)}\u00A0<b>${MS(a.tvl_usd)}</b></span>`).join('\u00A0· ')}${items.length > 40 ? `\u00A0· …and ${items.length - 40} more by TVL` : ''}</div></div>`;
   }).join('');
   document.getElementById('viewAside').innerHTML = `<div class="panelbox"><h3>Set aside — named, counted, with the rule that set each aside</h3>
   <p class="note">Nothing in the snapshot is silently dropped: these ${R.aside.length} pre-token protocols fail the launch screen, and each group names the rule. The screen is the house’s own watchlist rule, applied at every TVL.</p>${html}</div>`;
 }
 
-/* ---------- categories + farm queue views (v8) ---------- */
+/* categories + farm queue views (v8) */
 function renderCats() {
   const lines = [...R.category_multiples].sort((a, b) => b.peers - a.peers || b.multiple - a.multiple);
   const rows = lines.map((l) => {
@@ -397,7 +394,7 @@ function renderQueue() {
   const thin = R.rows.filter((r) => vOf(r).tier === 'Thin').map((r) => ({ r, v: vOf(r) })).sort(byHour);
   const sum = (list, f) => list.reduce((s, x) => s + f(x), 0);
   const cost = (x) => x.r.plan_setup_cost + x.r.plan_weekly_cost * sc.weeks;
-  const qrow = (x) => `<tr data-slug="${esc(x.r.slug)}"><td>${x.r.rank}</td><td class="nm">${esc(x.r.name)}<span class="ct">${esc(x.r.category || '—')} · record ${PC(x.r.odds)}</span></td><td style="font-family:var(--sans)">${esc(x.r.plan_kind)}</td><td class="val">${MD(x.v.net)}</td><td>${MD(x.v.perHour)}</td><td>${x.r.plan_hours.toFixed(1)}h</td><td>$${Math.round(cost(x))}</td><td>${x.v.be !== null && x.v.be <= 1 ? PC(x.v.be) : '—'}</td></tr>`;
+  const qrow = (x) => `<tr tabindex="0" data-slug="${esc(x.r.slug)}"><td>${x.r.rank}</td><td class="nm">${esc(x.r.name)}<span class="ct">${esc(x.r.category || '—')}\u00A0· record ${PC(x.r.odds)}</span></td><td style="font-family:var(--sans)">${esc(x.r.plan_kind)}</td><td class="val">${MD(x.v.net)}</td><td>${MD(x.v.perHour)}</td><td>${x.r.plan_hours.toFixed(1)}h</td><td>$${Math.round(cost(x)).toLocaleString('en-US')}</td><td>${x.v.be !== null && x.v.be <= 1 ? PC(x.v.be) : '—'}</td></tr>`;
   document.getElementById('viewQueue').innerHTML = `<div class="panelbox"><h3>Farm queue — the board as a work list, at this scenario</h3>
   <p class="note">Every Farm row ordered by net per active hour, then every Thin row. Working the whole Farm queue at the scenario above ($${sc.deposit.toLocaleString('en-US')} · ${DP(sc.dropShare)} · ${sc.weeks} weeks): <b style="color:var(--ink)">${MD(sum(farm, (x) => x.v.net))} expected net</b> over <b style="color:var(--ink)">${sum(farm, (x) => x.r.plan_hours).toFixed(1)} active hours</b>, plan costs <b style="color:var(--ink)">$${Math.round(sum(farm, cost)).toLocaleString('en-US')}</b> (setup + ${sc.weeks} weeks of running costs). Deposits are the scenario's per row and come back — they are not in the cost. Change the scenario and the queue re-sorts itself. Click a row to open it on the board.</p>
   <div class="tablescroll"><table class="board"><thead><tr><th>#</th><th style="text-align:left">Protocol</th><th style="text-align:left">Plan</th><th>Net</th><th>Net / h</th><th>Active time</th><th>Plan cost</th><th>Break-even record</th></tr></thead><tbody>${farm.map(qrow).join('') || '<tr><td colspan="8" style="text-align:left;font-family:var(--sans)">No Farm rows at this scenario.</td></tr>'}</tbody></table></div>
@@ -406,14 +403,14 @@ function renderQueue() {
   document.querySelectorAll('#viewQueue tbody tr[data-slug]').forEach((tr) => tr.addEventListener('click', () => {
     state.sel = tr.getAttribute('data-slug');
     state.view = 'board';
-    document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x.getAttribute('data-v') === 'board'));
+    document.querySelectorAll('#views button').forEach((x) => { const on = x.getAttribute('data-v') === 'board'; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
     document.getElementById('viewBoard').hidden = false;
     document.getElementById('viewQueue').hidden = true;
     renderBoard(); renderDetail(); renderScatter();
   }));
 }
 
-/* ---------- tournament (full evidence, collapsed) ---------- */
+/* tournament (full evidence, collapsed) */
 function renderTournament() {
   const d3 = (v) => v.toFixed(3);
   const treatments = F.treatments.map((t) => `<tr class="${t.id === F.treatment ? 'chosen' : ''}"><td>${t.id} — ${esc(t.name)}</td><td>${t.peers}</td><td>${t.split.train}/${t.split.holdA}/${t.split.holdB}</td><td>${d3(t.bestWorstRho)}</td><td>×${miss(t.bestWorstErr)}</td><td>${esc(t.bestDesign)}</td></tr>`).join('');
@@ -431,7 +428,7 @@ function renderTournament() {
   <p>Record gates (AUC drop ≥ 0.003 on both holdouts to keep): v1 candidates ${termPills(F.oddsV1Terms)} → kept [${F.oddsV1Kept.join(', ')}], AUC ${F.oddsV1AucA.toFixed(3)}/${F.oddsV1AucB.toFixed(3)}. v2 candidates ${termPills(F.oddsTerms)} → kept [${F.oddsKept.join(', ')}] ships at AUC ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)} unless the ln-age run had beaten it — v3 candidates ${termPills(F.oddsV3Terms)} → kept [${F.oddsV3Kept.join(', ')}], AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)}, rejected under the +0.003-on-both bar.</p>`;
 }
 
-/* ---------- export ---------- */
+/* export */
 function download(name, text, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -445,7 +442,7 @@ function exportCsv() {
   download('token-radar-board.csv', head + '\n' + lines.join('\n') + '\n', 'text/csv');
 }
 
-/* ---------- wire up ---------- */
+/* wire up */
 frame();
 renderBoard(); renderDetail(); renderCatChart(); renderScatter(); renderTrading(); renderAside(); renderCats(); renderQueue(); renderTournament();
 
@@ -455,7 +452,7 @@ document.getElementById('vd').addEventListener('change', (e) => { state.vd = e.t
 document.getElementById('wl').addEventListener('change', (e) => { state.wl = e.target.checked; renderBoard(); });
 document.querySelectorAll('#views button').forEach((b) => b.addEventListener('click', () => {
   state.view = b.getAttribute('data-v');
-  document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('#views button').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
   document.getElementById('viewBoard').hidden = state.view !== 'board';
   document.getElementById('viewCats').hidden = state.view !== 'cats';
   document.getElementById('viewQueue').hidden = state.view !== 'queue';
@@ -465,6 +462,8 @@ document.querySelectorAll('#views button').forEach((b) => b.addEventListener('cl
 document.querySelectorAll('th.sortable').forEach((th) => th.addEventListener('click', () => {
   const k = th.getAttribute('data-s');
   if (state.sort === k) state.dir = -state.dir; else { state.sort = k; state.dir = k === 'rank' ? 1 : -1; }
+  document.querySelectorAll('th.sortable').forEach((x) => x.removeAttribute('aria-sort'));
+  th.setAttribute('aria-sort', state.dir === 1 ? 'ascending' : 'descending');
   renderBoard();
 }));
 const scenChange = () => {
@@ -480,3 +479,10 @@ const scenChange = () => {
 ['scDep', 'scDrop', 'scWeeks'].forEach((id) => document.getElementById(id).addEventListener('change', scenChange));
 document.getElementById('csv').addEventListener('click', exportCsv);
 document.getElementById('json').addEventListener('click', () => download('token-radar.json', JSON.stringify({ scenario: sc, rows: R.rows.map((r) => ({ ...r, verdict_here: vOf(r).tier, net_here: Math.round(vOf(r).net * 100) / 100 })) }, null, 1), 'application/json'));
+
+/* keyboard parity: Enter/Space act as a click */
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const t = e.target.closest ? e.target.closest('th.sortable, tr[data-slug], #scatter circle') : null;
+  if (t) { e.preventDefault(); t.click(); }
+});
