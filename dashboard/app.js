@@ -1,10 +1,14 @@
-// Token Radar v7 — renders window.RADAR (written by main.ts beside this
+// Token Radar v8 — renders window.RADAR (written by main.ts beside this
 // page as data.js). The board ranks on expected value: launch value ×
-// launch record, both stages printed per row. The verdict is money —
-// expected drop − plan fees − the T-bill yield on the deposit — and it
-// recomputes live when the reader changes the scenario. The page also
-// recomputes its own checksum from the rows it was given and compares
-// it with the one main.ts sealed into the data.
+// launch record, both stages printed per row. v8's record carries the
+// per-category offsets that passed the calibration gate (AUC 0.814 /
+// 0.761 on the two holdouts, from 0.757 / 0.745 raw), and the page adds
+// a category deep-dive, a farm queue and a peer-distribution strip in
+// the detail view. The verdict is money — expected drop − plan fees −
+// the T-bill yield on the deposit — and it recomputes live when the
+// reader changes the scenario. The page also recomputes its own
+// checksum from the rows it was given and compares it with the one
+// main.ts sealed into the data.
 'use strict';
 
 const R = window.RADAR;
@@ -86,7 +90,7 @@ function statCards() {
   return `
   <div class="stat"><div class="k">Protocols accounted</div><div class="v">${R.protocol_count}</div><div class="s">every one in exactly one group, below</div></div>
   <div class="stat"><div class="k">Watchlist on board</div><div class="v green">40 / 40</div><div class="s">of ${R.rows.length} ranked rows · board total ${MS(R.board_total_usd)}</div></div>
-  <div class="stat"><div class="k">Walk-forward miss</div><div class="v">×${F.walkForward.shipMiss.toFixed(2)}</div><div class="s">vs flat multiple ×${F.walkForward.flatMiss.toFixed(2)} — fitted on ${F.walkForward.nOlder} older peers, priced ${F.walkForward.nNewer} newer</div></div>
+  <div class="stat"><div class="k">Typical miss — two ladders</div><div class="v">×${F.loo.shipMiss.toFixed(2)} / ×${F.walkForward.shipMiss.toFixed(2)}</div><div class="s">leave-one-out and walk-forward, vs flat ×${F.loo.flatMiss.toFixed(2)} / ×${F.walkForward.flatMiss.toFixed(2)} — no held-out peer priced by a model that saw it</div></div>
   <div class="stat"><div class="k">Range honesty</div><div class="v">${PC(F.rangeCover.in2575)}</div><div class="s">of held-out peers landed in their P25–P75 (stated 50%); P10–P90 ${PC(F.rangeCover.in1090)} (stated 80%)</div></div>
   <div class="stat"><div class="k">Record Brier</div><div class="v">${F.oddsBrier.walkForward.toFixed(3)}</div><div class="s">walk-forward, vs ${F.oddsBrier.walkForwardBase.toFixed(3)} for the base rate alone</div></div>
   <div class="stat"><div class="k">Worth farming</div><div class="v green">${counts.Farm} Farm</div><div class="s">${counts.Thin} Thin · ${counts.Skip} Skip at the scenario below</div></div>`;
@@ -106,6 +110,9 @@ function acctBar() {
 }
 
 function frame() {
+  const ct = F.calTest, et = F.evTest, v8t = F.valueV8;
+  const chosenL = F.designs.find((d) => d.design === F.chosenDesign) || F.designs[0];
+  const benchWorstErr = Math.max(chosenL.holdA.medAbsLogErr, chosenL.holdB.medAbsLogErr);
   app.innerHTML = `<div class="wrap">
   <header class="top">
     <div class="logo">TOKEN RADAR<span class="dot">.</span></div>
@@ -119,7 +126,7 @@ function frame() {
 
   <div class="controls">
     <span class="viewbtns" id="views">
-      <button data-v="board" class="on">Launch board</button><button data-v="trading">Already trading</button><button data-v="aside">Set aside</button>
+      <button data-v="board" class="on">Launch board</button><button data-v="cats">Categories</button><button data-v="queue">Farm queue</button><button data-v="trading">Already trading</button><button data-v="aside">Set aside</button>
     </span>
     <input type="search" id="q" placeholder="Search name or category…">
     <select id="chain"><option value="all">All chains</option>${chainsAll.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
@@ -156,6 +163,8 @@ function frame() {
     </div>
   </div>
 
+  <div id="viewCats" hidden></div>
+  <div id="viewQueue" hidden></div>
   <div id="viewTrading" hidden></div>
   <div id="viewAside" hidden></div>
 
@@ -183,16 +192,17 @@ function frame() {
     </div>
     <p>The record by tokenless age, from the snapshot itself — of dated protocols, the share already trading a token:
     ${F.ageRecord.map((b) => `<b>${esc(b.band)}</b> ${PC(b.share)} (${b.tokened}/${b.n})`).join(' · ')} · ${F.ageRecordUndated} undated.
-    The ln(1 + years) age challenger kept [${F.oddsV3Kept.join(', ')}] at AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)} against the shipped ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)} — it needed +0.003 on <b>both</b> holdouts, so raw years ships and the challenger is printed here as tested and rejected.</p>
+    The ln(1 + years) age challenger kept [${F.oddsV3Kept.join(', ')}] at AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)} against the shipped run’s raw ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} — it needed +0.003 on <b>both</b> holdouts, so raw years ships and the challenger is printed here as tested and rejected.</p>
+    <p><b>v8’s three tests, on the same splits.</b> Record calibration: per-category offsets fitted on the training split alone took the record to AUC <b>${ct.catAucA.toFixed(3)}/${ct.catAucB.toFixed(3)}</b> from ${ct.rawAucA.toFixed(3)}/${ct.rawAucB.toFixed(3)} raw, Brier ${ct.catBrierA.toFixed(3)}/${ct.catBrierB.toFixed(3)} against ${ct.rawBrierA.toFixed(3)}/${ct.rawBrierB.toFixed(3)} — over the +0.003-on-both bar with Brier better on both, so the offsets ship and every record on this page carries them. The isotonic band map reached AUC ${ct.isoAucA.toFixed(3)}/${ct.isoAucB.toFixed(3)}, Brier ${ct.isoBrierA.toFixed(3)}/${ct.isoBrierB.toFixed(3)}: a monotone remap cannot reorder the logistic’s ranking, and a Brier gain alone does not pass the bar — tested and rejected. Direct expected value: one model fitted on realized value (a launched peer’s cap, a pre-token protocol’s zero; ${et.n} protocols, ${et.excluded} named-but-unpriceable tokens set aside) beat the two-stage product on the headline holdouts — worst ρ ${Math.min(et.dirRhoA, et.dirRhoB).toFixed(3)} vs ${Math.min(et.twoRhoA, et.twoRhoB).toFixed(3)}, worst median error ×${miss(Math.max(et.dirErrA, et.dirErrB))} vs ×${miss(Math.max(et.twoErrA, et.twoErrB))} — but among the ${et.launchedN} launched peers it ordered at ρ ${et.dirRhoLaunched.toFixed(3)} against the two-stage ${et.twoRhoLaunched.toFixed(3)} (median error ×${miss(et.dirErrLaunched)} vs ×${miss(et.twoErrLaunched)}): the record’s zeros did the winning, and this board ranks nothing but pre-token rows, so the two stages ship. Interactions: size × growth entered every design’s gate and category × growth slopes competed as design Cg; together they won their tournament at worst ρ ${v8t.worstRho.toFixed(3)} — with worst miss ×${miss(v8t.worstErr)} against the benchmark’s ×${miss(benchWorstErr)}. A trade, not a win: v7’s configuration ships unchanged.</p>
   </section>
 
   <details class="strip">
-    <summary>The full tournament — 13 designs, 3 peer records, every gate</summary>
+    <summary>The full tournament — every design, 3 peer records, every gate</summary>
     <div id="tournament"></div>
   </details>
 
   <footer class="foot">
-    <p><b>How a row is priced.</b> <span class="fn">buildRadar()</span> fits the value model on the snapshot’s own tokened peers (treatment ${F.treatment}: ${esc((F.treatments.find((t) => t.id === F.treatment) || {}).name || '')}, ${F.peers} peers) and the record on all ${F.oddsUniverse} protocols. Launch value = TVL × exp(Σ fitted components); record = the gated logistic’s probability; implied value = launch value × record. <span class="fn">scenarioVerdict()</span>: expected drop = record × drop share × launch value × deposit ÷ TVL; net = drop − (plan setup + weekly × weeks) − deposit × 4% × weeks ÷ 52. Farm at net ≥ $25, Thin above $0, else Skip. <span class="fn">planFor()</span> writes each plan from the row’s own category, chains, TVL tier, age and range — its hours and costs are the plan’s own step figures, totalled. No protocol is named, scored or priced by hand; two runs of the program write the same bytes.</p>
+    <p><b>How a row is priced.</b> <span class="fn">buildRadar()</span> fits the value model on the snapshot’s own tokened peers (treatment ${F.treatment}: ${esc((F.treatments.find((t) => t.id === F.treatment) || {}).name || '')}, ${F.peers} peers) and the record on all ${F.oddsUniverse} protocols. Launch value = TVL × exp(Σ fitted components); record = the gated logistic’s probability${ct.shipped === 'category offsets' ? ', remapped by the per-category offsets that passed v8’s calibration gate (fitted on the training split; the gate and its numbers are in the evidence band above)' : ''}; implied value = launch value × record. <span class="fn">scenarioVerdict()</span>: expected drop = record × drop share × launch value × deposit ÷ TVL; net = drop − (plan setup + weekly × weeks) − deposit × 4% × weeks ÷ 52. Farm at net ≥ $25, Thin above $0, else Skip. <span class="fn">planFor()</span> writes each plan from the row’s own category, chains, TVL tier, age and range — its hours and costs are the plan’s own step figures, totalled. No protocol is named, scored or priced by hand; two runs of the program write the same bytes.</p>
   </footer>
   </div>`;
 }
@@ -225,6 +235,23 @@ function renderBoard() {
 }
 
 /* ---------- detail ---------- */
+/** Where this row's fitted multiple sits among its category's priced
+ * peers: one tick per peer on a log scale, the peer median in gold,
+ * this row as a green diamond. Drawn from the snapshot's own record. */
+function peerStrip(r) {
+  const cat = r.category || 'Uncategorized';
+  const list = R.peer_multiples[cat] || [];
+  if (list.length < 3) return '';
+  const lo = Math.log(Math.min(list[0], r.multiple) * 0.8);
+  const hi = Math.log(Math.max(list[list.length - 1], r.multiple) * 1.25);
+  const X = (v) => ((Math.log(Math.max(v, 0.001)) - lo) / Math.max(hi - lo, 0.01) * 100).toFixed(1);
+  const med = list[Math.floor(list.length / 2)];
+  const ticks = list.map((v) => `<span class="ptick" style="left:${X(v)}%"></span>`).join('');
+  return `<h4>Where its multiple sits — ${list.length} priced peers in ${esc(cat)}</h4>
+    <div class="pstrip">${ticks}<span class="pmed" style="left:${X(med)}%"></span><span class="pdia" style="left:${X(r.multiple)}%"></span></div>
+    <div class="bandlab"><span>peers ×${list[0].toFixed(2)} – ×${list[list.length - 1].toFixed(2)}</span><span>median ×${med.toFixed(2)}</span><span>this row ×${r.multiple.toFixed(2)}</span></div>`;
+}
+
 function renderDetail() {
   const r = R.rows.find((x) => x.slug === state.sel) || R.rows[0];
   const v = vOf(r);
@@ -244,7 +271,7 @@ function renderDetail() {
       ${comps}
       <tr class="tot"><td>fitted multiple</td><td>×${r.multiple.toFixed(3)}</td></tr>
       <tr class="stage"><td>if it launches at the fitted multiple</td><td>${M(r.launch_value_usd)}</td></tr>
-      <tr><td>× launch record (${F.oddsKept.join(' + ')})</td><td>${PC(r.odds)}</td></tr>
+      <tr><td>× launch record (${F.oddsKept.join(' + ')}${F.calTest.shipped === 'category offsets' ? ' + category offsets' : ''})</td><td>${PC(r.odds)}</td></tr>
       <tr class="tot"><td>implied value</td><td>${M(r.implied_value_usd)}</td></tr>
     </table>
     <h4>Calibrated range — launch value</h4>
@@ -268,6 +295,7 @@ function renderDetail() {
     </div>
     <h4>Nearest priced peers — same category, closest TVL</h4>
     <div class="comp">${peers || '<div><span>No priced peer in this category.</span></div>'}</div>
+    ${peerStrip(r)}
     <h4>Farm plan — ${esc(r.plan_kind)} · ${r.plan_steps} steps · ${r.plan_hours.toFixed(1)}h active · $${r.plan_setup_cost} setup + $${r.plan_weekly_cost}/wk</h4>
     <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
 }
@@ -312,6 +340,43 @@ function renderAside() {
   <p class="note">Nothing in the snapshot is silently dropped: these ${R.aside.length} pre-token protocols fail the launch screen, and each group names the rule. The screen is the house’s own watchlist rule, applied at every TVL.</p>${html}</div>`;
 }
 
+/* ---------- categories + farm queue views (v8) ---------- */
+function renderCats() {
+  const lines = [...R.category_multiples].sort((a, b) => b.peers - a.peers || b.multiple - a.multiple);
+  const rows = lines.map((l) => {
+    const onBoard = R.rows.filter((r) => (r.category || 'Uncategorized') === l.category);
+    const ev = onBoard.reduce((s, r) => s + r.implied_value_usd, 0);
+    const farm = onBoard.filter((r) => vOf(r).tier === 'Farm').length;
+    const top = onBoard[0];
+    return `<tr><td style="text-align:left;font-family:var(--sans);font-weight:600">${esc(l.category)}</td><td>${l.peers}</td><td>×${l.multiple.toFixed(2)}</td><td>×${l.median_multiple.toFixed(2)}</td><td>${onBoard.length}</td><td>${MS(ev)}</td><td style="text-align:left;font-family:var(--sans)">${top ? esc(top.name) + ' <span style="color:var(--dim);font-family:var(--mono)">' + MS(top.implied_value_usd) + '</span>' : '—'}</td><td>${farm}</td></tr>`;
+  }).join('');
+  document.getElementById('viewCats').innerHTML = `<div class="panelbox"><h3>Categories — the peer record and the board, side by side</h3>
+  <p class="note">One row per category in the shipped peer record: how many priced peers stand behind its price, the multiple the fitted model charges at the reference point, the multiple those peers actually realized (median), and how much of this board the category carries. Where the fitted and realized columns disagree, the model is smoothing a thin or skewed record — the peer counts say how thin.</p>
+  <div class="tablescroll"><table class="board"><thead><tr><th style="text-align:left">Category</th><th>Priced peers</th><th>Fitted ×</th><th>Realized median ×</th><th>Board rows</th><th>Board EV</th><th style="text-align:left">Top row</th><th>Farm</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+function renderQueue() {
+  const byHour = (a, b) => b.v.perHour - a.v.perHour || a.r.rank - b.r.rank;
+  const farm = R.rows.filter((r) => vOf(r).tier === 'Farm').map((r) => ({ r, v: vOf(r) })).sort(byHour);
+  const thin = R.rows.filter((r) => vOf(r).tier === 'Thin').map((r) => ({ r, v: vOf(r) })).sort(byHour);
+  const sum = (list, f) => list.reduce((s, x) => s + f(x), 0);
+  const cost = (x) => x.r.plan_setup_cost + x.r.plan_weekly_cost * sc.weeks;
+  const qrow = (x) => `<tr data-slug="${esc(x.r.slug)}"><td>${x.r.rank}</td><td class="nm">${esc(x.r.name)}<span class="ct">${esc(x.r.category || '—')} · record ${PC(x.r.odds)}</span></td><td style="font-family:var(--sans)">${esc(x.r.plan_kind)}</td><td class="val">${MD(x.v.net)}</td><td>${MD(x.v.perHour)}</td><td>${x.r.plan_hours.toFixed(1)}h</td><td>$${Math.round(cost(x))}</td><td>${x.v.be !== null && x.v.be <= 1 ? PC(x.v.be) : '—'}</td></tr>`;
+  document.getElementById('viewQueue').innerHTML = `<div class="panelbox"><h3>Farm queue — the board as a work list, at this scenario</h3>
+  <p class="note">Every Farm row ordered by net per active hour, then every Thin row. Working the whole Farm queue at the scenario above ($${sc.deposit.toLocaleString('en-US')} · ${DP(sc.dropShare)} · ${sc.weeks} weeks): <b style="color:var(--ink)">${MD(sum(farm, (x) => x.v.net))} expected net</b> over <b style="color:var(--ink)">${sum(farm, (x) => x.r.plan_hours).toFixed(1)} active hours</b>, plan costs <b style="color:var(--ink)">$${Math.round(sum(farm, cost)).toLocaleString('en-US')}</b> (setup + ${sc.weeks} weeks of running costs). Deposits are the scenario's per row and come back — they are not in the cost. Change the scenario and the queue re-sorts itself. Click a row to open it on the board.</p>
+  <div class="tablescroll"><table class="board"><thead><tr><th>#</th><th style="text-align:left">Protocol</th><th style="text-align:left">Plan</th><th>Net</th><th>Net / h</th><th>Active time</th><th>Plan cost</th><th>Break-even record</th></tr></thead><tbody>${farm.map(qrow).join('') || '<tr><td colspan="8" style="text-align:left;font-family:var(--sans)">No Farm rows at this scenario.</td></tr>'}</tbody></table></div>
+  <h3 style="margin-top:16px">Thin — positive, under the $25 Farm line</h3>
+  <div class="tablescroll"><table class="board"><tbody>${thin.map(qrow).join('') || '<tr><td colspan="8" style="text-align:left;font-family:var(--sans)">No Thin rows at this scenario.</td></tr>'}</tbody></table></div></div>`;
+  document.querySelectorAll('#viewQueue tbody tr[data-slug]').forEach((tr) => tr.addEventListener('click', () => {
+    state.sel = tr.getAttribute('data-slug');
+    state.view = 'board';
+    document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x.getAttribute('data-v') === 'board'));
+    document.getElementById('viewBoard').hidden = false;
+    document.getElementById('viewQueue').hidden = true;
+    renderBoard(); renderDetail(); renderScatter();
+  }));
+}
+
 /* ---------- tournament (full evidence, collapsed) ---------- */
 function renderTournament() {
   const d3 = (v) => v.toFixed(3);
@@ -346,7 +411,7 @@ function exportCsv() {
 
 /* ---------- wire up ---------- */
 frame();
-renderBoard(); renderDetail(); renderCatChart(); renderScatter(); renderTrading(); renderAside(); renderTournament();
+renderBoard(); renderDetail(); renderCatChart(); renderScatter(); renderTrading(); renderAside(); renderCats(); renderQueue(); renderTournament();
 
 document.getElementById('q').addEventListener('input', (e) => { state.q = e.target.value; renderBoard(); });
 document.getElementById('chain').addEventListener('change', (e) => { state.chain = e.target.value; renderBoard(); });
@@ -356,6 +421,8 @@ document.querySelectorAll('#views button').forEach((b) => b.addEventListener('cl
   state.view = b.getAttribute('data-v');
   document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x === b));
   document.getElementById('viewBoard').hidden = state.view !== 'board';
+  document.getElementById('viewCats').hidden = state.view !== 'cats';
+  document.getElementById('viewQueue').hidden = state.view !== 'queue';
   document.getElementById('viewTrading').hidden = state.view !== 'trading';
   document.getElementById('viewAside').hidden = state.view !== 'aside';
 }));
@@ -372,7 +439,7 @@ const scenChange = () => {
   };
   vcache.clear();
   document.getElementById('stats').innerHTML = statCards();
-  renderBoard(); renderDetail();
+  renderBoard(); renderDetail(); renderCats(); renderQueue();
 };
 ['scDep', 'scDrop', 'scWeeks'].forEach((id) => document.getElementById(id).addEventListener('change', scenChange));
 document.getElementById('csv').addEventListener('click', exportCsv);
