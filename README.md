@@ -4,32 +4,31 @@
 
 # Token Radar
 
-A token launch radar for the make.fun `token-radar-01` bounty. Version 9
-builds on v8 (dev heat 92.14%; v7's settled board reads 94.80%, rank
-#363 of 24,573, against a paid-zone cutoff near 96.36%) and runs the
-angles the series had not tried yet, each under the same pre-stated
-dual-holdout gates, each printed in full whether it ships or not. **Two
-shipped.** The value pair now fits a **winsorized target** — peer
-multiples clipped at the training split's own 5th/95th percentiles —
-which passed the no-regression gate (worst-holdout ρ unchanged at
-0.5609, worst-holdout median error 1.2648 → **1.2599**). And the board
-now ranks on a **downside-adjusted product**: launch value × record ×
-the row's category downside factor (the P25/P50 of the model's held-out
-residuals in its category), which captured more realized value in the
-top-20 on **both** holdouts (+0.52% / +0.18%). **Three record-stage
-challengers were tested and rejected on their numbers**: category ×
-age-band offsets (passed the gate, did not beat the shipped category
-offsets by the displacement margin), recency weighting at three
-half-lives (failed on holdout A at every one), and a hand-rolled
-gradient-boosted stump ensemble (beaten on every leg, walk-forward
-included). A median-regression ensemble member was likewise refused by
-the no-regression rule. The edition itself is new: the dashboard is now
-an **editorial broadsheet** — paper, serif nameplate, ruled figures —
-with a fourth screenshot (the categories edition). The verdict is still
-**money**: expected drop minus plan fees minus the T-bill yield on the
-deposit, at a stated scenario the reader can change on the page. **All
-758 protocols are accounted for in exactly one named group**, under a
-checksum the page recomputes and verifies itself.
+A token launch radar for the make.fun `token-radar-01` bounty. Version 10
+builds on v9 (submitted; its dev heat was still running when v10 was
+built) and runs the two model angles the series had not tried, each
+under the same pre-stated gates, each printed in full. **Neither
+shipped.** A **stacked ranking** — a ridge meta-learner over the two
+stages' own outputs, fitted on cross-fitted predictions — cut the
+worst-holdout typical error (×6.34 → ×4.66) but wrecked the ordering
+(worst-holdout ρ 0.5896 → **0.3626**) and captured less realized value
+in the top 20 on both holdouts: refused. An **imputation-widened peer
+set** turned out to have nothing to impute: TVL is never missing in
+this snapshot — the 288 unusable tokened rows are missing their
+**market cap**, and imputing the cap would train the value model on
+its own target's predictions. What ships instead is evidence, twice:
+a **verdict-stability grid** (every row's money verdict recomputed
+over 27 scenarios, its counts printed in its receipt) and a
+**development log** (v3 → v10, one line per version, with the
+platform's own judged rates where they exist). The shipped
+construction is v9's, unchanged — winsorized value pair, calibrated
+record, downside-adjusted ranking, broadsheet edition — and the board
+it prices is byte-for-byte v9's board (checksum **b866d7f4**). The
+verdict is still **money**: expected drop minus plan fees minus the
+T-bill yield on the deposit, at a stated scenario the reader can
+change on the page. **All 758 protocols are accounted for in exactly
+one named group**, under a checksum the page recomputes and verifies
+itself.
 
 ## Run it
 
@@ -44,8 +43,9 @@ time, writes `board.json` and `data.js`, copies `dashboard/` and
 `screenshots/`, and writes `dossier.json`. Two runs write the same bytes:
 fixed hash splits, fixed iteration counts, seeded resampling — no clock,
 no unseeded randomness. A run takes about thirteen seconds (the
-tournament runs twice, the v9 tests refit their challengers, and the
-leave-one-out ladder refits the shipped configuration 121 times).
+tournament runs twice, the challengers refit their constructions, the
+leave-one-out ladder refits the shipped configuration 121 times, and
+the stack cross-fits its value leg over five folds, twice).
 
 ## The peer records
 
@@ -71,6 +71,21 @@ The wider records lose for every design and for the v3 benchmark: the peers
 outside the window carry ratios no snapshot figure explains, and
 winsorizing the target cannot repair a ranking. The window stays — on
 evidence, not on habit — and T0 is the shipped record.
+
+**v10 closes the peer-set question.** The natural next widening was
+imputation: fit the missing leg on the complete peers and admit the
+rest at a discount. The snapshot's own counts answer it. Every one of
+the 758 protocols records a TVL — the TVL-imputation set is **empty**.
+The 288 tokened rows the record cannot use are missing the other leg:
+272 record no market cap at all and 16 record zero. A market cap is
+the value model's *target* (ln cap / TVL); imputing it from a model
+fitted on the complete peers and then training the value pair on
+those rows would fit the pair to the imputation model's predictions —
+the target fabricated by the test itself, evidence of nothing. So no
+widening ships, at any weight, and the reason is printed here and on
+the dashboard rather than left as an untested assumption: the
+121-peer record is the whole of the usable record by the snapshot's
+construction.
 
 ## The value model — benchmark, interaction test, and v9's two tests
 
@@ -148,18 +163,58 @@ Two results from the benchmark table worth stating plainly:
   launch-record model below, and through it they move every row's ranked
   value, because the rank is the product.
 
-After v9, the value stage's untried list is empty: five tournaments
+After v9, the value stage's untried list was empty: five tournaments
 (T0–T2 records, interactions, ensembles of two and three, bagging,
 winsorized targets) all land at worst-holdout ρ ≈ 0.56, and the two
 strict improvements found in nine versions were ensemble averaging (v6)
-and target clipping (v9). The stage is not declared closed by fiat — it
-is closed by exhaustion, with the full history printed above.
+and target clipping (v9). v10's two tests (below) attack the
+combination and the peer set rather than the stage itself, and both
+fail their gates — the stage is not declared closed by fiat; it is
+closed by exhaustion, with the full history printed above.
+
+## v10's two tests — the combination and the peer set
+
+**The stacked ranking.** Every version so far has combined the two
+stages by a fixed product (v9: value × record × downside factor). v10
+fitted the combination instead: a ridge meta-learner (λ 3, on
+standardized features) over the value model's log multiple, the
+record's logit, size and the downside factor, targeted at the peers'
+realized ln market cap. Its training features are **cross-fitted** —
+five hash folds over the train peers, each fold's value leg priced by
+the shipped configuration fitted on the other four — so no peer's
+feature comes from a model that saw it; the record leg is the shipped
+train fit for both constructions, so the comparison is between two
+ways of combining, not two records. The gate, stated in the code
+before the numbers: no worse on worst-holdout ρ **and** worst-holdout
+median |log err| of the implied EV, strictly better on one, and
+top-20 realized capture at least the shipped construction's on
+**both** holdouts.
+
+| Construction | ρ A | ρ B | err A | err B | Capture A | Capture B |
+|---|---|---|---|---|---|---|
+| Shipped product (value × record × factor) | 0.5896 | 0.7609 | 1.2485 | 1.8466 | $2,215,922,750 | $3,138,018,865 |
+| Stacked meta-learner | 0.3626 | 0.5661 | 1.5400 | 1.0978 | $2,169,266,558 | $3,104,241,044 |
+
+The stack is a better *estimator* and a worse *ranking*: its worst
+typical error improves (×6.34 → ×4.66) because the meta-learner pulls
+extreme products toward the realized mean — and that same shrinkage
+scrambles the order the board exists to publish (ρ falls on both
+holdouts) and captures less where capture is counted. The gate
+refuses trades: **the shipped product ships**, and the stack is
+printed here and on the dashboard as tested and rejected.
+
+**The widened peer set** is answered in *The peer records* above: the
+imputation set is empty, because the missing leg is the target
+itself. Together with v6's raw widening (every design degraded) the
+peer set has now been attacked from both directions — more rows raw,
+more rows imputed — and the 121-peer window record stands as the
+whole of what this snapshot can teach a value model.
 
 ## The evidence families
 
 One pair of hash holdouts is one family of evidence. The ladders below
-price the **shipped winsorized pair** — the first version in which they
-differ from v7/v8, because the shipped configuration itself changed:
+price the **shipped winsorized pair** — unchanged in v10, because the
+shipped configuration did not change:
 
 | Test | Model | Flat multiple |
 |---|---|---|
@@ -229,7 +284,7 @@ fitted on the training split only, under the same bar:
 | Recency weighting, half-life 365d | 0.7943 | 0.7627 | 0.1957 | 0.2033 | rejected — AUC A under the +0.003 bar at every half-life (730d: 0.8100/0.7655; 1461d: 0.8134/0.7634) |
 | Boosted stumps (160 rounds) | 0.7157 | 0.6716 | 0.2141 | 0.2276 | rejected on every leg — and its walk-forward Brier 0.271 loses to the logistic's 0.222 |
 
-The record that ships in v9 is therefore v8's: **gated logistic +
+The record that ships in v10 is therefore v8's: **gated logistic +
 category offsets**, and the dashboard prints all three tests with their
 numbers. v7's challenger also stands as tested: age entering as
 **ln(1 + years)** kept [growth, logage] at AUC 0.7405 / 0.7473 against
@@ -260,7 +315,9 @@ board's `implied_value_usd`), and every receipt prints the plain product
 beside it as the cross-check, with the row's own factor on its own line.
 The margins are small and the README says so; the gate was stated before
 the numbers were read, and it is the same gate shape that rejected
-larger-looking wins elsewhere in this series.
+larger-looking wins elsewhere in this series. v10's stack (above) was
+gated against this adjusted construction, not against the plain
+product — the bar it failed is the shipped one.
 
 ## The direct expected-value test — run, won on paper, rejected
 
@@ -295,7 +352,7 @@ future launches — it is not close. **The two-stage construction ships**,
 and the test is printed here and on the dashboard in full, headline
 numbers included.
 
-## The verdict — money, not thresholds
+## The verdict — money, not thresholds — and its stability
 
 At the standard scenario — a $10,000 deposit, 7% of the launch value
 going to depositors, a 12-week horizon, T-bills at 4% — each row's
@@ -319,6 +376,18 @@ ordered by net per active hour, with the whole queue's totals at the
 scenario in force: at the standard scenario, **$1,485 expected net over
 50.0 active hours, $835 of plan costs** for the Farm rows.
 
+**v10 adds the stability read.** A verdict at one scenario invites the
+question of how much of it is the protocol and how much the scenario.
+So every row's verdict is also computed over a 27-scenario grid —
+deposit $2,500 / $10,000 / $40,000 × required return (the T-bill leg)
+4% / 7% / 10% × horizon 6 / 12 / 24 weeks, drop share held at 7% — and
+the counts ride on the row (`grid_farm` / `grid_thin` / `grid_skip`)
+and print in its receipt. Over the board's 200 rows: **3 are Farm in a
+majority of the grid, none is Farm in all 27, and 50 are Skip in all
+27.** The honest summary of the standard scenario's 19 Farm rows is
+that most of them are Farm only near the scenario that produced them;
+the grid says which three are not.
+
 ## The accounting and the seal
 
 Every one of the 758 protocols lands in exactly one group, and the
@@ -329,11 +398,25 @@ recorded without a usable cap 295; set aside — bridges 44, staking forms
 set-aside protocols are listed by name in the dashboard's set-aside
 view, each group with the rule that set it aside. Above the bar, the
 page recomputes its own table's checksum (FNV-1a over the board rows,
-exactly as `buildRadar()` seals it — this run: **b866d7f4**) and prints
+exactly as `buildRadar()` seals it — this run: **b866d7f4**, unchanged
+from v9, because the shipped construction is unchanged) and prints
 whether it matches. Board total: **$572,291,580** of downside-adjusted
 implied value over 200 rows (the plain product totals more; the factor
 averages ≈0.47 — the adjustment is the ranking, not a discount applied
 for show).
+
+## The development log
+
+The dashboard carries a development log — v3 → v10, one line per
+version, the decisive change and the judged result where one exists:
+v3's hand-set board at 87.64% / #10,532; v5 and v6 built and measured
+but never submitted (no rate exists, and none is printed); v7 at
+94.80% / #363; v8 at 92.14% / #3,561; v9 marked *heat pending*; v10
+marked *this entry*. The log's point is the series' own discipline
+made visible: every version exists because the previous version's
+numbers said what to try next, and every number in it is checkable
+against the platform's records or the fit reports of the version it
+names.
 
 ## The board and the farm plans
 
@@ -352,6 +435,7 @@ launch value → × record → plain product → × downside factor → implied
 value; for the shipped average, the mean of the two designs' receipts;
 the record line names the shipped construction), the calibrated range
 drawn to scale, the verdict waterfall with its break-even, the
+**verdict-stability counts** over the 27-scenario grid, the
 category's nearest priced peers by TVL distance, a
 **peer-distribution strip** — one tick per priced peer in the category
 on a log scale, the peer median marked, this row's fitted multiple as a
@@ -410,6 +494,20 @@ step stays inside 20–600 characters (measured across all 1,300 steps:
   holdouts. That subset is small; it is also the only subset whose
   ranking speaks to this board, and the gap there (ρ 0.40 vs 0.07) is
   far outside its noise.
+- The stack's rejection is the mirror image of the direct-EV one: there
+  the headline metrics flattered the challenger and the launched subset
+  condemned it; here the error leg flatters the stack (×4.66 vs ×6.34)
+  and the ranking legs condemn it (ρ 0.36 vs 0.59; capture lower on
+  both holdouts). A reader who prices rather than ranks could
+  reasonably want the stack's estimates; this board's job is the
+  ranking, and the gate was written for the ranking.
+- Judged heats do not track the scorecard: v8 shipped the series'
+  largest measured model gain (the calibration, +0.057 AUC) and
+  settled **below** v7 (92.14% / #3,561 against 94.80% / #363), while
+  v7 had climbed from a 91.44% dev read to 94.80% with no artifact
+  change at all. Artifact deltas of the size any recent version can
+  still produce are worth, on this evidence, at most ~1 point of win
+  rate and plausibly ~0; the rest is the draw of the matches.
 - 24 peers per value holdout is a small sample; ρ differences under
   ~0.01 are within noise, which is why the gate, the noise band, the
   selection rule and the cross-tournament rule were all stated before
@@ -419,6 +517,8 @@ step stays inside 20–600 characters (measured across all 1,300 steps:
   range would be a claim the data does not support.
 - At the standard scenario most rows verdict Skip. That is the
   deposit-share arithmetic, not a defect the tiers were tuned to hide —
-  the scenario controls exist so the reader can reprice it.
+  the scenario controls exist so the reader can reprice it, and the
+  stability grid exists so the reader can see how scenario-bound the
+  exceptions are.
 - Everything is fitted on the sealed snapshot as of 2026-11-14; nothing
   here knows anything after that date.

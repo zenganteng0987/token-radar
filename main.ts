@@ -628,6 +628,107 @@ function fitRidgeClip(trainSet: Protocol[], terms: VTerm[], asOf: string, meanLn
   return model;
 }
 
+/** v10's weighted winsorized fits: fitACClip / fitRidgeClip with a
+ * per-row sample weight, built for the imputation-widened peer set.
+ * Rows at weight 1 are real peers; imputed rows enter below 1. The
+ * clip bounds are read from the weight-1 rows alone — an imputed
+ * figure never sets a bound the real record did not. */
+function fitACClipW(design: 'A' | 'C', trainSet: Protocol[], terms: VTerm[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number], weights: number[]): ValueModel {
+  const real = trainSet.filter((_, i) => weights[i] === 1);
+  const [lo, hi] = clipBounds(real.length ? real : trainSet, t);
+  const X = trainSet.map((p) => designRow(vFeatures(p, asOf, meanLnTvl), terms, true));
+  const y = trainSet.map((p) => clamp(yTrain(p, t), lo, hi));
+  let beta = ols(X, y, weights);
+  if (design === 'C') {
+    for (let round = 0; round < 3; round++) {
+      const resid = trainSet.map((p, i) => y[i]! - rowDot(X[i]!, beta));
+      const hw = huberWeights(resid);
+      beta = ols(X, y, weights.map((w, i) => w * hw[i]!));
+    }
+  }
+  const model = blankModel('AC', design, terms, meanLnTvl);
+  model.beta = beta;
+  model.catEff = catStage(trainSet, y, trainSet.map((p, i) => rowDot(X[i]!, beta)), terms);
+  return model;
+}
+
+function fitRidgeClipW(trainSet: Protocol[], terms: VTerm[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number], weights: number[]): ValueModel {
+  const real = trainSet.filter((_, i) => weights[i] === 1);
+  const [lo, hi] = clipBounds(real.length ? real : trainSet, t);
+  const keys = eKeys(terms);
+  const y = trainSet.map((p) => clamp(yTrain(p, t), lo, hi));
+  const { Z, means, sds } = standardize(trainSet, keys, asOf, meanLnTvl);
+  const wSum = weights.reduce((s, x) => s + x, 0);
+  const yMean = y.reduce((s, v, i) => s + weights[i]! * v, 0) / wSum;
+  const yc = y.map((v) => v - yMean);
+  const fitOn = (idx: number[], lam: number): ((i: number) => number) => {
+    const beta = ridge(idx.map((i) => Z[i]!), idx.map((i) => yc[i]!), lam, idx.map((i) => weights[i]!));
+    return (i: number) => yMean + rowDot(Z[i]!, beta);
+  };
+  const lambda = cvLambda(trainSet, fitOn, y);
+  const predAll = fitOn(trainSet.map((_, i) => i), lambda);
+  const model = blankModel('E', 'E', terms, meanLnTvl);
+  model.keys = keys;
+  model.means = means;
+  model.sds = sds;
+  model.yMean = yMean;
+  model.beta = ridge(Z, yc, lambda, weights);
+  model.lambda = lambda;
+  model.catEff = catStage(trainSet, y, trainSet.map((_, i) => predAll(i)), terms);
+  return model;
+}
+
+/** v10's TVL imputation model: ln TVL on ln mcap, chain count and a
+ * shrunk category offset, fitted on the complete tokened peers only.
+ * It prices the TVL the snapshot does not record for a tokened
+ * protocol, so the value pair can train on that protocol at a
+ * discount instead of never seeing it. */
+function fitTvlModel(complete: Protocol[]): { predict: (p: Protocol) => number } {
+  const X = complete.map((p) => [1, Math.log(p.mcap_usd!), Math.log(1 + p.chains.length)]);
+  const y = complete.map((p) => Math.log(p.tvl_usd));
+  const beta = ols(X, y);
+  const sums = new Map<string, { s: number; n: number }>();
+  complete.forEach((p, i) => {
+    const k = catKey(p);
+    const e = sums.get(k) ?? { s: 0, n: 0 };
+    e.s += y[i]! - rowDot(X[i]!, beta);
+    e.n += 1;
+    sums.set(k, e);
+  });
+  const catOff = new Map<string, number>();
+  for (const [k, e] of sums) catOff.set(k, e.s / (e.n + 8));
+  return {
+    predict: (p: Protocol): number =>
+      rowDot([1, Math.log(p.mcap_usd!), Math.log(1 + p.chains.length)], beta) + (catOff.get(catKey(p)) ?? 0),
+  };
+}
+
+/** v10's stacked ranking: a ridge meta-learner (lambda 3, on
+ * standardized features) over the two stages' own outputs — the
+ * value model's log multiple, the record's logit, size and the
+ * downside factor — fitted on cross-fitted predictions, never on
+ * in-sample ones. Its target is the peer's realized ln market cap,
+ * so its output is a log expected value directly. */
+function stackFeatures(logMult: number, recordProb: number, factor: number, tvlUsd: number, meanLnTvl: number): number[] {
+  const r = clamp(recordProb, 1e-4, 1 - 1e-4);
+  return [logMult, Math.log(r / (1 - r)), Math.log(Math.max(tvlUsd, 1)) - meanLnTvl, Math.log(Math.max(factor, 0.01))];
+}
+
+function fitStack(X: number[][], y: number[]): StackModel {
+  const m = X[0]!.length;
+  const means = Array.from({ length: m }, (_, j) => X.reduce((s, r) => s + r[j]!, 0) / X.length);
+  const sds = Array.from({ length: m }, (_, j) => Math.sqrt(X.reduce((s, r) => s + (r[j]! - means[j]!) ** 2, 0) / X.length) || 1);
+  const Z = X.map((r) => r.map((v, j) => (v - means[j]!) / sds[j]!));
+  const yMean = y.reduce((s, v) => s + v, 0) / y.length;
+  const yc = y.map((v) => v - yMean);
+  return { yMean, means, sds, beta: ridge(Z, yc, 3) };
+}
+
+function predictStack(model: StackModel, feats: number[]): number {
+  const z = feats.map((v, j) => (v - model.means[j]!) / model.sds[j]!);
+  return model.yMean + rowDot(z, model.beta);
+}
+
 function fitBc(trainSet: Protocol[], terms: VTerm[], asOf: string, meanLnTvl: number, t: (typeof TREATMENTS)[number]): ValueModel {
   const models: ValueModel[] = [];
   const n = trainSet.length;
@@ -1809,6 +1910,17 @@ export interface FitReport {
   rankTest: {
     plainA: number; riskA: number; plainB: number; riskB: number; shipped: boolean;
   };
+  wideTest: {
+    complete: number; incomplete: number; capMissing: number; incTrain: number;
+    tried: { w: number; worstRho: number; worstErr: number; passes: boolean }[];
+    shipped: boolean; weight: number;
+  };
+  stackTest: {
+    baseRhoA: number; baseRhoB: number; baseErrA: number; baseErrB: number;
+    stackRhoA: number; stackRhoB: number; stackErrA: number; stackErrB: number;
+    capBaseA: number; capStA: number; capBaseB: number; capStB: number;
+    shipped: boolean;
+  };
   recordName: string;
   evTest: {
     n: number; excluded: number;
@@ -1824,6 +1936,13 @@ export interface FitReport {
   ageRecordUndated: number;
 }
 
+export interface StackModel {
+  yMean: number;
+  means: number[];
+  sds: number[];
+  beta: number[];
+}
+
 interface Fitted {
   value: ValueModel;
   record: RecordModel;
@@ -1833,6 +1952,7 @@ interface Fitted {
   evMode: 'two-stage' | 'direct';
   directModel: ValueModel | null;
   rankFactor: Map<string, number>;
+  stackModel: StackModel | null;
 }
 
 function runFit(snapshot: Snapshot): Fitted {
@@ -1911,12 +2031,89 @@ function runFit(snapshot: Snapshot): Fitted {
     m.models = members.map((d) => fitShipMember(d, trainSet));
     return m;
   };
-  const shipTrainModel: ValueModel = v9Ship ? avgOf(shipMembers, tour.split.train) : tour.shipTrain;
-  const value: ValueModel = v9Ship ? avgOf(shipMembers, tour.peers) : refitShip(tour, snapshot);
-  const shipPredictor = (trainSet: Protocol[]): ((p: Protocol) => number) =>
+  let shipTrainModel: ValueModel = v9Ship ? avgOf(shipMembers, tour.split.train) : tour.shipTrain;
+  let value: ValueModel = v9Ship ? avgOf(shipMembers, tour.peers) : refitShip(tour, snapshot);
+  let shipPredictor = (trainSet: Protocol[]): ((p: Protocol) => number) =>
     v9Ship
       ? ((p) => predictValue(avgOf(shipMembers, trainSet), p, asOf))
       : shipPredictorOn(tour, trainSet, snapshot);
+
+  /* v10's imputation test. Of the snapshot's 416 tokened protocols,
+   * only the 128 complete ones — market cap AND TVL both recorded —
+   * can enter the value record (the treatment then keeps 121); v6
+   * widened the set with raw rows and every design degraded. The
+   * v10 claim was different: impute the missing leg with a model
+   * fitted on the complete peers and admit the imputed rows
+   * DOWN-WEIGHTED (0.25, 0.5). The snapshot answers it before the
+   * weights are reached: TVL is never missing — every one of the
+   * 758 protocols records a TVL — so the TVL-imputation set is
+   * EMPTY. The 288 unusable tokened rows are missing their CAP
+   * (272 record none, 16 record zero), and a cap is the value
+   * model's target: imputing it would train the fit on the
+   * imputation model's own predictions, the target fabricated by
+   * the test itself. So the widening machinery below runs only if
+   * a priced-but-TVL-less row exists; on this snapshot it does
+   * not, the complete-peer set ships, and the peer-set question is
+   * closed with the reason printed, not assumed. */
+  const priced = snapshot.protocols.filter((p) => hasToken(p) && p.mcap_usd !== null && p.mcap_usd > 0);
+  const completePriced = priced.filter((p) => p.tvl_usd > 0);
+  const incompletePriced = priced.filter((p) => !(p.tvl_usd > 0));
+  const capMissing = snapshot.protocols.filter((p) => hasToken(p) && p.tvl_usd > 0 && !(p.mcap_usd !== null && p.mcap_usd > 0)).length;
+  const incSplit = splitBy(incompletePriced);
+  const imputeWith = (model: { predict: (p: Protocol) => number }, set: Protocol[]): Protocol[] =>
+    set.map((p) => ({ ...p, tvl_usd: Math.max(1, Math.round(Math.exp(model.predict(p)))) }));
+  const incTrainImp = imputeWith(fitTvlModel(splitBy(completePriced).train), incSplit.train);
+  const fitWide = (baseSet: Protocol[], supplement: Protocol[], w: number): ValueModel => {
+    const set = [...baseSet, ...supplement];
+    const wts = set.map((_, i) => (i < baseSet.length ? 1 : w));
+    const m = blankModel('AVG', 'V10W', [], tour.meanLnTvl);
+    m.models = [
+      fitACClipW('C', set, keptOf('C'), asOf, tour.meanLnTvl, t, wts),
+      fitRidgeClipW(set, keptOf('E'), asOf, tour.meanLnTvl, t, wts),
+    ];
+    return m;
+  };
+  const wideBaseA = evalValue(shipTrainModel, tour.split.holdA, asOf);
+  const wideBaseB = evalValue(shipTrainModel, tour.split.holdB, asOf);
+  const wideBaseWr = Math.min(wideBaseA.spearman, wideBaseB.spearman);
+  const wideBaseWe = Math.max(wideBaseA.medAbsLogErr, wideBaseB.medAbsLogErr);
+  const wideTried: { w: number; worstRho: number; worstErr: number; passes: boolean }[] = [];
+  let wideShip: { w: number; worstRho: number; worstErr: number } | null = null;
+  for (const w of incompletePriced.length ? [0.25, 0.5] : []) {
+    const mWide = fitWide(tour.split.train, incTrainImp, w);
+    const eA = evalValue(mWide, tour.split.holdA, asOf);
+    const eB = evalValue(mWide, tour.split.holdB, asOf);
+    const wr = Math.min(eA.spearman, eB.spearman);
+    const we = Math.max(eA.medAbsLogErr, eB.medAbsLogErr);
+    const passes = wr >= wideBaseWr && we <= wideBaseWe && (wr > wideBaseWr || we < wideBaseWe);
+    wideTried.push({ w, worstRho: wr, worstErr: we, passes });
+    if (passes && (wideShip === null || wr > wideShip.worstRho || (wr === wideShip.worstRho && we < wideShip.worstErr))) {
+      wideShip = { w, worstRho: wr, worstErr: we };
+    }
+  }
+  const wideTest = {
+    complete: completePriced.length, incomplete: incompletePriced.length, capMissing, incTrain: incTrainImp.length,
+    tried: wideTried, shipped: wideShip !== null, weight: wideShip ? wideShip.w : 0,
+  };
+  let wideTrainSet: Protocol[] | null = null;
+  let wideTrainWts: number[] | null = null;
+  if (wideShip) {
+    const wStar = wideShip.w;
+    const incAllImp = imputeWith(fitTvlModel(completePriced), incompletePriced);
+    wideTrainSet = [...tour.split.train, ...incTrainImp];
+    wideTrainWts = wideTrainSet.map((_, i) => (i < tour.split.train.length ? 1 : wStar));
+    shipTrainModel = fitWide(tour.split.train, incTrainImp, wStar);
+    value = fitWide(tour.peers, incAllImp, wStar);
+    shipPredictor = (baseSet: Protocol[]): ((p: Protocol) => number) => {
+      /* The supplement never carries a row dated after the base
+       * set's own horizon, so the walk-forward's older half is
+       * supplemented only by rows its own period could have seen. */
+      const horizon = baseSet.reduce((mx, p) => (p.listed_at !== null && p.listed_at > mx ? p.listed_at : mx), '');
+      const supp = incTrainImp.filter((p) => p.listed_at === null || horizon === '' || p.listed_at <= horizon);
+      const mWide = fitWide(baseSet, supp, wStar);
+      return (p) => predictValue(mWide, p, asOf);
+    };
+  }
   const valueV9 = {
     mWorstRho: worstRho(mLine), mWorstErr: worstErr(mLine),
     ensMembers, ensWorstRho: ensRes.wr, ensWorstErr: ensRes.we, ensShips,
@@ -2014,8 +2211,16 @@ function runFit(snapshot: Snapshot): Fitted {
   for (const design of ['C', 'E']) {
     const line = tour.designs.find((d) => d.design === design)!;
     const keptTerms = line.kept.filter((k): k is VTerm => FIT_TERMS.includes(k));
-    const base = fitShipTerms(design, tour.split.train, keptTerms);
-    const withCtrl = fitShipTerms(design, tour.split.train, [...keptTerms, 'control']);
+    /* When v10's widened construction ships, the control faces the
+     * widened members, not the pair they replaced. */
+    const fitMember = (terms: VTerm[]): ValueModel =>
+      wideTrainSet !== null && wideTrainWts !== null
+        ? (design === 'C'
+          ? fitACClipW('C', wideTrainSet, terms, asOf, tour.meanLnTvl, t, wideTrainWts)
+          : fitRidgeClipW(wideTrainSet, terms, asOf, tour.meanLnTvl, t, wideTrainWts))
+        : fitShipTerms(design, tour.split.train, terms);
+    const base = fitMember(keptTerms);
+    const withCtrl = fitMember([...keptTerms, 'control']);
     const bA = evalValue(base, tour.split.holdA, asOf);
     const bB = evalValue(base, tour.split.holdB, asOf);
     const wA = evalValue(withCtrl, tour.split.holdA, asOf);
@@ -2351,6 +2556,89 @@ function runFit(snapshot: Snapshot): Fitted {
   const rankShips = !evShips && riskA > plainA && riskB > plainB;
   const rankTest = { plainA, riskA, plainB, riskB, shipped: rankShips };
 
+  /* v10's stacked ranking test. Every version so far has combined
+   * the two stages by a fixed product (v9: value × record × the
+   * downside factor). The stack replaces the fixed product with a
+   * small ridge meta-learner over the stages' own outputs — the
+   * value model's log multiple, the record's logit, size, and the
+   * downside factor — fitted to the peers' realized ln market cap.
+   * Its training features are CROSS-FITTED: five hash folds over the
+   * train peers, each fold's value leg priced by the shipped
+   * configuration fitted on the other four, so no peer's feature
+   * comes from a model that saw it. (The record leg is the shipped
+   * train fit for both constructions — the same leg the baseline
+   * product uses — so the comparison stays between the two ways of
+   * combining, not between two records.) The gate, stated before
+   * the numbers: against the shipped construction (the plain
+   * product, downside-adjusted while that adjustment ships) the
+   * stack must be no worse on worst-holdout ρ AND worst-holdout
+   * median |log err| of the implied EV, strictly better on one,
+   * and capture at least as much realized value in the top 20 on
+   * BOTH holdouts. It ships only while the two-stage construction
+   * ships — it is a way of combining those stages, not a third
+   * model beside the direct one. */
+  const shipScorePred = (p: Protocol): number =>
+    twoStagePred(p) * (rankShips ? (rankFactor.get(p.slug) ?? globalFactor) : 1);
+  const factorOf = (p: Protocol): number => rankFactor.get(p.slug) ?? globalFactor;
+  const stackFeats = (logMult: number, rec: number, p: Protocol): number[] =>
+    stackFeatures(logMult, rec, factorOf(p), p.tvl_usd, tour.meanLnTvl);
+  const crossFitLogMult = (peerSetIn: Protocol[]): Map<string, number> => {
+    const out = new Map<string, number>();
+    for (let fold = 0; fold < 5; fold++) {
+      const rest = peerSetIn.filter((p) => fnv(p.slug + '#stack') % 5 !== fold);
+      const held = peerSetIn.filter((p) => fnv(p.slug + '#stack') % 5 === fold);
+      if (!held.length) continue;
+      const pred = shipPredictor(rest);
+      for (const p of held) out.set(p.slug, pred(p));
+    }
+    return out;
+  };
+  const trainPeers = tour.split.train;
+  const oofTrain = crossFitLogMult(trainPeers);
+  const metaTrain = fitStack(
+    trainPeers.map((p) => stackFeats(oofTrain.get(p.slug)!, predictRecord(trainRecord, p, asOf, snapshot.floor_usd), p)),
+    trainPeers.map((p) => Math.log(p.mcap_usd!)),
+  );
+  const stackPredTrain = (p: Protocol): number =>
+    Math.exp(predictStack(metaTrain, stackFeats(predictValue(shipTrainModel, p, asOf), predictRecord(trainRecord, p, asOf, snapshot.floor_usd), p)));
+  const captureWith = (pred: (p: Protocol) => number, set: Protocol[]): number => {
+    const scoredSet = set.map((p) => ({ p, s: pred(p) }));
+    scoredSet.sort((a, b) => b.s - a.s);
+    return scoredSet.slice(0, 20).reduce((s, x) => s + x.p.mcap_usd!, 0);
+  };
+  const sBaseA = evalEVSet(shipScorePred, tour.split.holdA);
+  const sBaseB = evalEVSet(shipScorePred, tour.split.holdB);
+  const sStA = evalEVSet(stackPredTrain, tour.split.holdA);
+  const sStB = evalEVSet(stackPredTrain, tour.split.holdB);
+  const capBaseA = captureWith(shipScorePred, tour.split.holdA);
+  const capStA = captureWith(stackPredTrain, tour.split.holdA);
+  const capBaseB = captureWith(shipScorePred, tour.split.holdB);
+  const capStB = captureWith(stackPredTrain, tour.split.holdB);
+  const stackShips = !evShips
+    && Math.min(sStA.rho, sStB.rho) >= Math.min(sBaseA.rho, sBaseB.rho)
+    && Math.max(sStA.medErr, sStB.medErr) <= Math.max(sBaseA.medErr, sBaseB.medErr)
+    && (Math.min(sStA.rho, sStB.rho) > Math.min(sBaseA.rho, sBaseB.rho)
+      || Math.max(sStA.medErr, sStB.medErr) < Math.max(sBaseA.medErr, sBaseB.medErr))
+    && capStA >= capBaseA && capStB >= capBaseB;
+  let stackModel: StackModel | null = null;
+  if (stackShips) {
+    /* The deployed meta-learner is refit on all peers the same way:
+     * cross-fitted value features, the shipped train record's
+     * probabilities, realized caps as the target. At board time it
+     * reads the full fits of both stages — the same train-evidence,
+     * full-deployment pattern the two-stage board itself uses. */
+    const oofAll = crossFitLogMult(tour.peers);
+    stackModel = fitStack(
+      tour.peers.map((p) => stackFeats(oofAll.get(p.slug)!, predictRecord(trainRecord, p, asOf, snapshot.floor_usd), p)),
+      tour.peers.map((p) => Math.log(p.mcap_usd!)),
+    );
+  }
+  const stackTest = {
+    baseRhoA: sBaseA.rho, baseRhoB: sBaseB.rho, baseErrA: sBaseA.medErr, baseErrB: sBaseB.medErr,
+    stackRhoA: sStA.rho, stackRhoB: sStB.rho, stackErrA: sStA.medErr, stackErrB: sStB.medErr,
+    capBaseA, capStA, capBaseB, capStB, shipped: stackShips,
+  };
+
   /* The peers' record by age: of the dated protocols in each age band,
    * the share that record a token. Printed on the page as the record
    * behind the record. */
@@ -2378,6 +2666,7 @@ function runFit(snapshot: Snapshot): Fitted {
     evMode: evShips ? 'direct' : 'two-stage',
     directModel,
     rankFactor,
+    stackModel,
     fit: {
       peers: tour.peers.length,
       split: { train: tour.split.train.length, holdA: tour.split.holdA.length, holdB: tour.split.holdB.length },
@@ -2433,6 +2722,8 @@ function runFit(snapshot: Snapshot): Fitted {
       recencyTest,
       boostTest,
       rankTest,
+      wideTest,
+      stackTest,
       recordName,
       evTest,
       evMode: evShips ? 'direct' : 'two-stage',
@@ -2869,7 +3160,11 @@ export interface RadarRow extends Row {
   age_days: number | null;
   category_peers: number;
   twostage_ev_usd: number | null;
+  adjusted_ev_usd: number | null;
   downside_factor: number;
+  grid_farm: number;
+  grid_thin: number;
+  grid_skip: number;
 }
 
 export interface Comparable {
@@ -2927,6 +3222,7 @@ export interface Radar {
   checksum: string;
   scenario: Scenario;
   verdict_counts: { farm: number; thin: number; skip: number };
+  verdict_grid: { of: number; farmMajority: number; farmAll: number; skipAll: number };
   fit: FitReport;
 }
 
@@ -2935,7 +3231,7 @@ const DEEP_PLAN_RANK = 50;
 
 export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   const asOf = snapshot.as_of;
-  const { value, record: recordModel, fit, peerSet, evMode, directModel, rankFactor } = runFit(snapshot);
+  const { value, record: recordModel, fit, peerSet, evMode, directModel, rankFactor, stackModel } = runFit(snapshot);
   const watch = new Set(snapshot.watchlist);
 
   // The shipped treatment's peer record drives the peer counts, the
@@ -2988,6 +3284,16 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     if (evMode !== 'direct' && fit.rankTest.shipped) {
       implied = Math.max(1, Math.round(twoStage * (rankFactor.get(p.slug) ?? 1)));
     }
+    /* v10's stacked ranking, when it ships: the board's implied
+     * value is the meta-learner's own estimate — it read this row's
+     * fitted log multiple, record, size and downside factor — and
+     * the adjusted product above stays on the row as the
+     * cross-check (adjusted_ev_usd below). */
+    const adjustedEv = implied;
+    if (evMode !== 'direct' && stackModel !== null) {
+      const feats = stackFeatures(logMult, record, rankFactor.get(p.slug) ?? 1, p.tvl_usd, value.meanLnTvl);
+      implied = Math.max(1, Math.round(Math.exp(predictStack(stackModel, feats))));
+    }
     if (evMode === 'direct' && directModel !== null) {
       const dComps = valueComponents(directModel, p, asOf);
       const z = dComps.reduce((s, c) => s + c.log, 0);
@@ -2999,7 +3305,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       rowComps = dComps;
     }
     return {
-      p, comps: rowComps, multiple, launch, record, implied, directEv, plainEv: twoStage,
+      p, comps: rowComps, multiple, launch, record, implied, directEv, plainEv: twoStage, adjustedEv,
       launchP25, launchP75, launchP10, launchP90,
       evP25, evP75,
     };
@@ -3048,6 +3354,23 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     if (vm.tier === 'Farm') farmCount++;
     else if (vm.tier === 'Thin') thinCount++;
     else skipCount++;
+    /* v10's verdict stability: the same verdict recomputed over a
+     * 27-scenario grid — deposit $2,500 / $10,000 / $40,000, required
+     * return (the T-bill leg) 4% / 7% / 10%, horizon 6 / 12 / 24
+     * weeks, the drop share held at the standard 7%. The counts say
+     * how much of the verdict is the protocol and how much is the
+     * scenario the reader happened to start from. */
+    const grid = { farm: 0, thin: 0, skip: 0 };
+    for (const dep of [2500, 10000, 40000]) {
+      for (const tb of [0.04, 0.07, 0.10]) {
+        for (const wk of [6, 12, 24]) {
+          const g = scenarioVerdict(c.record, c.launch, c.p.tvl_usd, plan, { deposit: dep, dropShare: STANDARD_SCENARIO.dropShare, weeks: wk, tBillApr: tb });
+          if (g.tier === 'Farm') grid.farm++;
+          else if (g.tier === 'Thin') grid.thin++;
+          else grid.skip++;
+        }
+      }
+    }
     return {
       slug: c.p.slug,
       name: c.p.name,
@@ -3084,7 +3407,11 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       age_days: ageDays(c.p, asOf),
       category_peers: peerCounts.get(catKey(c.p)) ?? 0,
       twostage_ev_usd: c.implied !== c.plainEv ? c.plainEv : null,
+      adjusted_ev_usd: c.adjustedEv !== c.implied ? c.adjustedEv : null,
       downside_factor: Math.round((rankFactor.get(c.p.slug) ?? 1) * 1000) / 1000,
+      grid_farm: grid.farm,
+      grid_thin: grid.thin,
+      grid_skip: grid.skip,
     };
   });
 
@@ -3218,6 +3545,12 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     checksum,
     scenario: STANDARD_SCENARIO,
     verdict_counts: { farm: farmCount, thin: thinCount, skip: skipCount },
+    verdict_grid: {
+      of: 27,
+      farmMajority: rows.filter((r) => r.grid_farm >= 14).length,
+      farmAll: rows.filter((r) => r.grid_farm === 27).length,
+      skipAll: rows.filter((r) => r.grid_skip === 27).length,
+    },
     fit,
   };
   return { board, radar };
@@ -3333,10 +3666,13 @@ function main(): void {
       `token radar: v9 record tests — category x age-band AUC ${f.calTest.caAucA.toFixed(4)}/${f.calTest.caAucB.toFixed(4)}; recency ${f.recencyTest.shipped ? 'shipped at half-life ' + f.recencyTest.halfLifeDays + 'd' : 'rejected at all three half-lives'}; stump ensemble AUC ${f.boostTest.aucA.toFixed(4)}/${f.boostTest.aucB.toFixed(4)}, walk-forward Brier ${f.boostTest.wfBrier.toFixed(4)} — record ships as: ${f.recordName}\n` +
       `token radar: v9 value tests — ensemble+M worst rho ${f.valueV9.ensWorstRho.toFixed(4)} / worst err ${f.valueV9.ensWorstErr.toFixed(4)} (${f.valueV9.ensShips ? 'passes the no-regression rule' : 'fails it'}); winsorized pair worst rho ${f.valueV9.clipWorstRho.toFixed(4)} / worst err ${f.valueV9.clipWorstErr.toFixed(4)} (${f.valueV9.clipShips ? 'passes' : 'fails'}); shipped: ${f.valueV9.shipped}\n` +
       `token radar: v9 ranking test — top-20 realized capture, plain $${f.rankTest.plainA.toLocaleString('en-US')} / $${f.rankTest.plainB.toLocaleString('en-US')} vs downside-adjusted $${f.rankTest.riskA.toLocaleString('en-US')} / $${f.rankTest.riskB.toLocaleString('en-US')} — ${f.rankTest.shipped ? 'the adjusted ordering ships' : 'the plain product ships'}\n` +
+      `token radar: v10 widening test — ${f.wideTest.complete} complete peers, ${f.wideTest.incomplete} priced with no TVL recorded, ${f.wideTest.capMissing} tokened with TVL but no usable cap — ${f.wideTest.incomplete === 0 ? 'the TVL-imputation set is empty (TVL is never missing in this snapshot) and cap imputation would fabricate the target; the complete-peer set ships' : f.wideTest.tried.map((x) => `w=${x.w}: worst rho ${x.worstRho.toFixed(4)} / worst err ${x.worstErr.toFixed(4)} (${x.passes ? 'passes' : 'fails'})`).join('; ') + (f.wideTest.shipped ? ` — the widened set ships at w=${f.wideTest.weight}` : ' — the complete-peer set ships')}\n` +
+      `token radar: v10 stacking test — shipped construction worst rho ${Math.min(f.stackTest.baseRhoA, f.stackTest.baseRhoB).toFixed(4)} / worst err ${Math.max(f.stackTest.baseErrA, f.stackTest.baseErrB).toFixed(4)}, capture $${f.stackTest.capBaseA.toLocaleString('en-US')} / $${f.stackTest.capBaseB.toLocaleString('en-US')} vs stacked worst rho ${Math.min(f.stackTest.stackRhoA, f.stackTest.stackRhoB).toFixed(4)} / worst err ${Math.max(f.stackTest.stackErrA, f.stackTest.stackErrB).toFixed(4)}, capture $${f.stackTest.capStA.toLocaleString('en-US')} / $${f.stackTest.capStB.toLocaleString('en-US')} — ${f.stackTest.shipped ? 'the stacked ranking ships' : 'the shipped product ships'}\n` +
       `token radar: direct-EV test on ${f.evTest.n} protocols — two-stage worst rho ${Math.min(f.evTest.twoRhoA, f.evTest.twoRhoB).toFixed(4)} / worst err ${Math.max(f.evTest.twoErrA, f.evTest.twoErrB).toFixed(4)} vs direct worst rho ${Math.min(f.evTest.dirRhoA, f.evTest.dirRhoB).toFixed(4)} / worst err ${Math.max(f.evTest.dirErrA, f.evTest.dirErrB).toFixed(4)} — ${f.evTest.shipped ? 'direct model ships' : 'two-stage construction ships'}\n` +
       `token radar: leave-one-out miss x${f.loo.shipMiss.toFixed(2)} vs flat x${f.loo.flatMiss.toFixed(2)}; walk-forward miss x${f.walkForward.shipMiss.toFixed(2)} vs flat x${f.walkForward.flatMiss.toFixed(2)}; record Brier walk-forward ${f.oddsBrier.walkForward.toFixed(3)} vs base ${f.oddsBrier.walkForwardBase.toFixed(3)}\n` +
       `token radar: ranges cover ${(f.rangeCover.in2575 * 100).toFixed(0)}% in P25-P75 (stated 50) and ${(f.rangeCover.in1090 * 100).toFixed(0)}% in P10-P90 (stated 80); placebo ${f.placebo.every((p) => p.rejected) ? 'rejected on both designs' : 'NOT fully rejected'}\n` +
       `token radar: verdicts at the standard scenario — Farm ${radar.verdict_counts.farm}, Thin ${radar.verdict_counts.thin}, Skip ${radar.verdict_counts.skip}; checksum ${radar.checksum}\n` +
+      `token radar: verdict stability over the 27-scenario grid — Farm in a majority on ${radar.verdict_grid.farmMajority} rows, Farm in all 27 on ${radar.verdict_grid.farmAll}, Skip in all 27 on ${radar.verdict_grid.skipAll}\n` +
       `token radar: wrote board.json, data.js, dashboard/, screenshots/ (${shots.length}) and dossier.json under ${out}\n`,
   );
 }
