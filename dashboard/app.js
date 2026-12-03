@@ -1,4 +1,4 @@
-// The Token Radar v10 — renders window.RADAR (written by main.ts beside
+// The Token Radar v11 — renders window.RADAR (written by main.ts beside
 // this page as data.js), set as a broadsheet: paper, ink, a serif
 // nameplate, ruled columns. The board ranks on the downside-adjusted
 // product — launch value × launch record × the row's category
@@ -15,6 +15,9 @@
 // and it recomputes live when the reader changes the scenario. The
 // page also recomputes its own checksum from the rows it was given
 // and compares it with the one main.ts sealed into the data.
+// v11 prices nothing new: it completes the development log below
+// with the v9 and v10 dev heats — the results those versions were
+// still waiting on when v10 printed the log.
 'use strict';
 
 const R = window.RADAR;
@@ -125,7 +128,7 @@ function frame() {
   const recBest = rc.tried.reduce((a, b) => (Math.min(b.aucA, b.aucB) > Math.min(a.aucA, a.aucB) ? b : a), rc.tried[0]);
   app.innerHTML = `<div class="wrap">
   <header class="top">
-    <div class="dateline"><span>Vol. X — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
+    <div class="dateline"><span>Vol. XI — the launch edition</span><span>Snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</span><span>${R.protocol_count} protocols, one record</span></div>
     <div class="logo">The Token Radar<span class="dot">.</span></div>
     <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the downside-adjusted product, with a costed verdict on every row.</div>
   </header>
@@ -218,10 +221,11 @@ function frame() {
       <tr><td>v6</td><td colspan="2">not submitted</td><td>A 13-design tournament; the G2 ensemble (ridge + Huber) chosen over every single design</td></tr>
       <tr><td>v7</td><td>94.80%</td><td>#363</td><td>Ranked on expected value — launch value × launch record — with costed money verdicts and the evidence ladders</td></tr>
       <tr><td>v8</td><td>92.14%</td><td>#3,561</td><td>The record calibrated with per-category offsets — holdout AUC 0.757 → 0.814</td></tr>
-      <tr><td>v9</td><td colspan="2">heat pending</td><td>Winsorized value pair, downside-adjusted ranking, and the broadsheet edition</td></tr>
-      <tr><td>v10</td><td colspan="2">this entry</td><td>Stacked ranking and imputation widening tested and rejected on their gates; verdict stability over a 27-scenario grid; this log</td></tr>
+      <tr><td>v9</td><td>dev heat 90.53%</td><td>—</td><td>Winsorized value pair, downside-adjusted ranking, and the broadsheet edition</td></tr>
+      <tr><td>v10</td><td>dev heat 91.97%</td><td>—</td><td>Stacked ranking and imputation widening tested and rejected on their gates; verdict stability over a 27-scenario grid; this log</td></tr>
+      <tr><td>v11</td><td colspan="2">this entry</td><td>The v10 artifact, unchanged in every price and verdict; its log completed by the v9 and v10 dev heats</td></tr>
     </table></div>
-    <p>Rates and places are the platform’s own readings of each submitted version, as they stood when read; a version that was never submitted has no rate to print, and none is invented for it.</p>
+    <p>Rates and places are the platform’s own readings of each submitted version, as they stood when read; a version that was never submitted has no rate to print, and none is invented for it. A dev heat is labelled a dev heat — it is the development reading, not a leaderboard place; a version whose leaderboard settling is not yet known prints no place.</p>
   </section>
 
   <details class="strip">
