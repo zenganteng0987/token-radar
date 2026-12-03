@@ -5,15 +5,22 @@
 # Token Radar
 
 A token launch radar for the make.fun `token-radar-01` bounty. **Version
-11 is the v10 artifact with its log completed.** Nothing priced, ranked
-or verdicted changes — the board is byte-for-byte v10's (and v9's)
-board, checksum **b866d7f4**. What v11 adds is the two results v10's
-development log had to leave open: v9's dev heat read **90.53%** and
-v10's read **91.97%**. Both are printed in the log as the dev heats
-they are; neither version's leaderboard settling was known when v11
-was built, so no place is printed for either. The rest of this README
-is v10's account of the entry, unchanged except where those heats
-have since landed.
+15 is the v11 artifact with four presentation passes folded in.**
+Nothing priced, ranked or verdicted changes — the board is
+byte-for-byte v11's (and v10's, and v9's) board, checksum **b866d7f4**.
+What v15 adds is presentation only: the **mobile board repair** (v12 —
+the board's columns refit to phone widths, the desktop page
+untouched), the **text polish** (v13 — orphan lines ended, figures
+made tabular, label spacing unified), the **professional pass** (v14 —
+AA contrast, keyboard-complete controls, designed empty states, head
+craft) and **set-aside name integrity** (v15 — every set-aside name
+glued to its TVL, names in ink). The log is also completed: v11's dev
+heat read **91.97%**, printed below as the dev heat it is; its
+leaderboard settling was not separately readable when v15 was built,
+so no place is printed for it. v12–v14 were built and measured but
+never submitted or heated — the log marks them folded into v15. The
+rest of this README is v10's account of the entry, unchanged except
+where those results have since landed.
 
 Version 10
 built on v9 (submitted; its dev heat read 90.53% in the end) and ran
@@ -418,13 +425,15 @@ for show).
 
 ## The development log
 
-The dashboard carries a development log — v3 → v11, one line per
+The dashboard carries a development log — v3 → v15, one line per
 version, the decisive change and the judged result where one exists:
 v3's hand-set board at 87.64% / #10,532; v5 and v6 built and measured
 but never submitted (no rate exists, and none is printed); v7 at
 94.80% / #363; v8 at 92.14% / #3,561; v9 with its dev heat, 90.53%,
 and no place (its leaderboard settling was not yet known); v10 with
-its dev heat, 91.97%, and no place (the same); v11 marked
+its dev heat, 91.97%, and no place (the same); v11 with its dev heat,
+91.97%, and no place (the same); v12–v14 built and measured, never
+submitted or heated, folded into this entry; v15 marked
 *this entry*. The log's point is the series' own discipline
 made visible: every version exists because the previous version's
 numbers said what to try next, and every number in it is checkable
