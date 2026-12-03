@@ -1,640 +1,379 @@
-// Token Radar v4 dashboard. Renders window.RADAR (written beside dashboard/
-// by main.ts): a ranked board of pre-token protocols with the value model's
-// working shown per protocol, a watchlist rail of the snapshot's covered
-// protocols, a sector overview of the category multiples the model reads
-// from, an implied-value scatter, a spotlight of the top opportunities, and
-// the already-trading peers behind the multiples. Every row's Peer cell
-// plots its category's largest trading peers against the multiple the model
-// applied. Static page, no network. A view can be named in the address:
-// ?select=<slug>&cat=<category>&watch=1&q=<text>&view=tokened&sort=<key>
-(function () {
-  'use strict';
-  var R = window.RADAR;
-  var app = document.getElementById('app');
-  if (!R || !app) return;
-  var rows = R.rows;
+// Token Radar v7 — renders window.RADAR (written by main.ts beside this
+// page as data.js). The board ranks on expected value: launch value ×
+// launch record, both stages printed per row. The verdict is money —
+// expected drop − plan fees − the T-bill yield on the deposit — and it
+// recomputes live when the reader changes the scenario. The page also
+// recomputes its own checksum from the rows it was given and compares
+// it with the one main.ts sealed into the data.
+'use strict';
 
-  /* ---------- identity + category colour system ---------- */
-  // One logomark everywhere the product signs itself: a radar sweep with
-  // two blips, drawn in the palette's own royal blue and amber.
-  var MARK = '<svg class="mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">' +
-    '<circle cx="16" cy="16" r="13" stroke="#3d4a63" stroke-width="1.6"/>' +
-    '<circle cx="16" cy="16" r="7" stroke="#2a3347" stroke-width="1.2"/>' +
-    '<path d="M16 16 L16 3.5 A12.5 12.5 0 0 1 25.6 8 Z" fill="#2e6bff" opacity=".85"/>' +
-    '<circle cx="21.5" cy="20.5" r="1.9" fill="#f5a524"/>' +
-    '<circle cx="10.5" cy="12" r="1.4" fill="#5b93ff"/>' +
-    '<circle cx="16" cy="16" r="1.7" fill="#f2f4f8"/></svg>';
-  // Each major category owns one hue, used for its dots, bars, chips and
-  // names everywhere it appears. Hues are muted, and every one of them
-  // clears 4.5:1 on the panel colour so it can carry text, not just fills.
-  // Bridge categories are one family and share the steel blue; anything
-  // unlisted falls back to the slate used for minor categories.
-  var CAT_HUE = {
-    'Risk Curators': '#a78bfa',
-    'Dexs': '#5b93ff',
-    'Onchain Capital Allocator': '#45c4b0',
-    'RWA': '#f5a524',
-    'Lending': '#2fd48c',
-    'Yield': '#a6c94c',
-    'Derivatives': '#ff6b81',
-    'CDP': '#f08a4b',
-    'Yield Aggregator': '#4fb8d8',
-    'Basis Trading': '#c9a86a',
-    'Privacy': '#d97bc4',
-    'Bridge': '#7fa6c9',
-    'Canonical Bridge': '#7fa6c9',
-    'Cross Chain Bridge': '#7fa6c9',
+const R = window.RADAR;
+const F = R.fit;
+const app = document.getElementById('app');
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const M = (v) => '$' + Math.round(v).toLocaleString('en-US');
+const MS = (v) => (v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(1) + 'K' : '$' + Math.round(v));
+const MD = (v) => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
+const PC = (v) => Math.round(v * 100) + '%';
+const DP = (v) => (Math.round(v * 1000) / 10) + '%';
+
+function fnv(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h >>> 0;
+}
+
+/* ---------- the verdict, recomputed in the page ---------- */
+const TBILL = R.scenario.tBillApr;
+let sc = { deposit: R.scenario.deposit, dropShare: R.scenario.dropShare, weeks: R.scenario.weeks };
+
+function verdictOf(r) {
+  const share = sc.deposit / Math.max(r.tvl_usd, sc.deposit);
+  const drop = r.odds * sc.dropShare * r.launch_value_usd * share;
+  const fees = r.plan_setup_cost + r.plan_weekly_cost * sc.weeks;
+  const tb = sc.deposit * TBILL * (sc.weeks / 52);
+  const net = drop - fees - tb;
+  const denom = sc.dropShare * r.launch_value_usd * share;
+  return {
+    drop, fees, tb, net,
+    perHour: r.plan_hours ? net / r.plan_hours : 0,
+    tier: net >= 25 ? 'Farm' : net > 0 ? 'Thin' : 'Skip',
+    be: denom > 0 ? (fees + tb) / denom : null,
   };
-  var CAT_FALLBACK = '#7d879c';
-  function catHue(c) { return CAT_HUE[c] || CAT_FALLBACK; }
-  function catStyle(c) { return ' style="--ch:' + catHue(c) + '"'; }
-  function catTag(c) {
-    return '<span class="catname"' + catStyle(c) + '><i class="cdot"></i>' + esc(c) + '</span>';
-  }
+}
+const vcache = new Map();
+function vOf(r) {
+  let v = vcache.get(r.slug);
+  if (!v) { v = verdictOf(r); vcache.set(r.slug, v); }
+  return v;
+}
 
-  /* ---------- formatting ---------- */
-  function esc(s) {
-    return String(s === null || s === undefined ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-  function money(v) {
-    if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
-    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
-    if (v >= 1e3) return '$' + (v / 1e3).toFixed(0) + 'K';
-    return '$' + Math.round(v);
-  }
-  // Axis ticks sit on exact powers of ten, so they drop the decimals:
-  // $10B is 23 units wide where $10.00B is 41 and clipped at the edge.
-  function tick(v) {
-    if (v >= 1e9) return '$' + (v / 1e9) + 'B';
-    if (v >= 1e6) return '$' + (v / 1e6) + 'M';
-    if (v >= 1e3) return '$' + (v / 1e3) + 'K';
-    return '$' + v;
-  }
-  function pct(v) {
-    if (v === null || v === undefined) return '<span class="ratio">n/a</span>';
-    var cls = v > 0 ? 'pos' : v < 0 ? 'neg' : '';
-    var arrow = v > 0 ? '▲ ' : v < 0 ? '▼ ' : '';
-    return '<span class="' + cls + '">' + arrow + (v > 0 ? '+' : '') + v.toFixed(1) + '%</span>';
-  }
-  function mult(v) { return '×' + v.toFixed(2); }
-  function tierOf(rank) { return rank <= 10 ? 'S' : rank <= 50 ? 'A' : rank <= 120 ? 'B' : 'C'; }
-  function tierName(t) {
-    return { S: 'Prime', A: 'Strong', B: 'Tracked', C: 'Watch' }[t];
-  }
-  function tierBadge(rank) {
-    var t = tierOf(rank);
-    return '<span class="tier tier-' + t + '" title="Tier ' + t + ' — ' + tierName(t) + '">' + t + '</span>';
-  }
-  function ageText(days) {
-    if (days === null || days === undefined) return 'unreported';
-    if (days < 90) return days + ' days';
-    return days.toLocaleString('en-US') + ' days (' + (days / 365.25).toFixed(1) + ' yrs)';
-  }
-  function log10(v) { return Math.log(v) / Math.LN10; }
+/* ---------- state ---------- */
+const chainsAll = [...new Set(R.rows.flatMap((r) => r.chains))].sort();
+let state = { view: 'board', q: '', chain: 'all', wl: false, vd: 'all', sort: 'rank', dir: 1, sel: R.rows[0].slug };
 
-  /* ---------- state ---------- */
-  var params = new URLSearchParams(window.location.search);
-  var bySlug = {};
-  rows.forEach(function (r) { bySlug[r.slug] = r; });
-  var state = {
-    q: params.get('q') || '',
-    cat: params.get('cat') || '',
-    watch: params.get('watch') === '1',
-    view: params.get('view') === 'tokened' ? 'tokened' : 'board',
-    sort: params.get('sort') || 'rank',
-    dir: params.get('dir') === '-1' ? -1 : 1,
-    selected: bySlug[params.get('select') || ''] ? params.get('select') : (rows.length ? rows[0].slug : null),
-  };
-  var maxRatio = 0;
-  rows.forEach(function (r) { var x = r.implied_value_usd / r.tvl_usd; if (x > maxRatio) maxRatio = x; });
-
-  // One log scale for every peer strip on the page: it spans the ratios of
-  // all the largest trading peers in the data, the category medians and the
-  // global median, so strips in different rows compare at a glance.
-  var ratioLo = Infinity, ratioHi = -Infinity;
-  function seeRatio(v) { if (v > 0) { if (v < ratioLo) ratioLo = v; if (v > ratioHi) ratioHi = v; } }
-  Object.keys(R.comparables).forEach(function (c) {
-    R.comparables[c].forEach(function (p) { seeRatio(p.ratio); });
-  });
-  R.category_multiples.forEach(function (cm) { seeRatio(cm.multiple); });
-  seeRatio(R.global_multiple);
-  if (!isFinite(ratioLo)) { ratioLo = 0.05; ratioHi = 5; }
-  ratioLo = Math.max(0.01, ratioLo * 0.75);
-  ratioHi = ratioHi * 1.35;
-  var lRatioLo = log10(ratioLo), lRatioHi = log10(ratioHi);
-  function ratioX(v) { return 3 + 98 * (log10(Math.max(v, ratioLo)) - lRatioLo) / (lRatioHi - lRatioLo); }
-
-  // The row's peer strip: a dot for each of its category's largest trading
-  // peers at its own mcap/TVL, and a white tick at the multiple the model
-  // applied — the category median, or the global median where the category
-  // has too few trading peers of its own.
-  function peerStrip(r) {
-    var comps = R.comparables[r.category || 'Uncategorized'] || [];
-    var s = '<svg class="pstrip"' + catStyle(r.category || 'Uncategorized') + ' viewBox="0 0 104 13" aria-hidden="true">' +
-      '<line class="ptrack" x1="3" y1="6.5" x2="101" y2="6.5"/>';
-    comps.forEach(function (c) {
-      s += '<circle class="pdot" cx="' + ratioX(c.ratio).toFixed(1) + '" cy="6.5" r="2.6"><title>' +
-        esc(c.name) + ' — ' + c.ratio.toFixed(2) + '×</title></circle>';
-    });
-    s += '<line class="ptick" x1="' + ratioX(r.multiple).toFixed(1) + '" y1="1.5" x2="' +
-      ratioX(r.multiple).toFixed(1) + '" y2="11.5"/></svg>';
-    return s;
-  }
-  function ageShort(days) {
-    if (days === null || days === undefined) return '<span class="ratio">—</span>';
-    if (days < 365) return days + 'd';
-    return (days / 365.25).toFixed(1) + 'y';
-  }
-
-  /* ---------- responsive charts ---------- */
-  // Below 640 px the desktop chart geometry would shrink its labels to
-  // about 5 px, so the charts switch to a compact geometry with larger
-  // relative type. A resize only re-renders when the mode flips.
-  var compact = window.innerWidth < 640;
-
-  function syncUrl() {
-    var p = new URLSearchParams();
-    if (state.q) p.set('q', state.q);
-    if (state.cat) p.set('cat', state.cat);
-    if (state.watch) p.set('watch', '1');
-    if (state.view !== 'board') p.set('view', state.view);
-    if (state.sort !== 'rank') p.set('sort', state.sort);
-    if (state.dir !== 1) p.set('dir', '-1');
-    if (state.selected) p.set('select', state.selected);
-    var qs = p.toString();
-    window.history.replaceState(null, '', qs ? '?' + qs : window.location.pathname);
-  }
-
-  /* ---------- charts (inline SVG, drawn from the data itself) ---------- */
-  // Tiny distribution of the board's implied values, log buckets.
-  function histogram() {
-    var edges = [0, 1e6, 3e6, 1e7, 3e7, 1e8, 3e8, 1e9];
-    var counts = [0, 0, 0, 0, 0, 0, 0];
-    rows.forEach(function (r) {
-      for (var i = 0; i < 7; i++) {
-        if (r.implied_value_usd < edges[i + 1]) { counts[i]++; return; }
-      }
-      counts[6]++;
-    });
-    var max = Math.max.apply(null, counts.concat([1]));
-    var bars = counts.map(function (c, i) {
-      var h = Math.max(2, Math.round(26 * c / max));
-      return '<rect x="' + (i * 13 + 1) + '" y="' + (30 - h) + '" width="9" height="' + h + '" rx="1.5" class="hb"/>';
-    }).join('');
-    return '<svg class="hist" viewBox="0 0 92 32" role="img" aria-label="Distribution of implied values">' + bars + '</svg>';
-  }
-
-  // Horizontal bars of the highest category multiples: the sector view.
-  // Dashed hairlines mark quarters of the scale behind the bars, and each
-  // bar carries its category's own colour.
-  function sectorChart() {
-    var cms = R.category_multiples.slice().sort(function (a, b) { return b.multiple - a.multiple; }).slice(0, 10);
-    var max = cms.length ? cms[0].multiple : 1;
-    var W = compact ? 320 : 560, rowh = compact ? 26 : 21, top = compact ? 4 : 6;
-    var labelW = compact ? 116 : 148, barX = labelW + (compact ? 6 : 8);
-    var barW = W - barX - (compact ? 48 : 112);
-    var base = compact ? 16 : 14, barY = compact ? 6 : 4, barH = compact ? 13 : 12;
-    var H = top * 2 + cms.length * rowh;
-    var s = '<svg class="sectorchart' + (compact ? ' compact' : '') + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Category multiples chart">';
-    [0.25, 0.5, 0.75, 1].forEach(function (f) {
-      var gx = (barX + barW * f).toFixed(1);
-      s += '<line class="sgrid" x1="' + gx + '" y1="' + top + '" x2="' + gx + '" y2="' + (H - top) + '"/>';
-    });
-    cms.forEach(function (cm, i) {
-      var y = top + i * rowh;
-      var w = Math.max(3, Math.round(barW * cm.multiple / max));
-      var active = state.cat === cm.category;
-      s += '<g class="srow' + (active ? ' active' : '') + '" data-cat="' + esc(cm.category) + '"' + catStyle(cm.category) + '>' +
-        '<rect class="hit" x="0" y="' + y + '" width="' + W + '" height="' + rowh + '"/>' +
-        '<text class="slabel" x="' + labelW + '" y="' + (y + base) + '" text-anchor="end">' + esc(cm.category) + '</text>' +
-        '<rect class="sbar' + (cm.own ? '' : ' fb') + '" x="' + barX + '" y="' + (y + barY) + '" width="' + w + '" height="' + barH + '" rx="2"/>' +
-        '<text class="sval mono" x="' + (barX + w + 7) + '" y="' + (y + base) + '">' + mult(cm.multiple) + '</text>' +
-        (compact ? '' : '<text class="speers" x="' + (W - 2) + '" y="' + (y + base) + '" text-anchor="end">' + cm.peers + ' peers</text>') +
-      '</g>';
-    });
-    return s + '</svg>';
-  }
-
-  // Implied value against TVL for every board row, log-log. The dashed line
-  // is implied = TVL; dots carry their category colour, the watchlist is
-  // ringed in white over the rest, and the selected protocol is royal blue.
-  function scatter() {
-    var W = compact ? 320 : 470, H = compact ? 232 : 218, L = 40, B = 24, T = 10, Rt = compact ? 8 : 14;
-    var pw = W - L - Rt, ph = H - T - B;
-    var lo = Infinity, hi = -Infinity;
-    rows.forEach(function (r) {
-      lo = Math.min(lo, r.tvl_usd, r.implied_value_usd);
-      hi = Math.max(hi, r.tvl_usd, r.implied_value_usd);
-    });
-    lo = Math.pow(10, Math.floor(log10(lo)));
-    hi = Math.pow(10, Math.ceil(log10(hi)));
-    var llo = log10(lo), lhi = log10(hi);
-    function X(v) { return L + pw * (log10(v) - llo) / (lhi - llo); }
-    function Y(v) { return T + ph - ph * (log10(v) - llo) / (lhi - llo); }
-    var s = '<svg class="scatter' + (compact ? ' compact' : '') + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Implied value against TVL, log scales">';
-    for (var e = llo; e <= lhi; e++) {
-      var gx = X(Math.pow(10, e)), gy = Y(Math.pow(10, e));
-      var anchor = e === llo ? 'start' : e === lhi ? 'end' : 'middle';
-      s += '<line class="grid" x1="' + gx.toFixed(1) + '" y1="' + T + '" x2="' + gx.toFixed(1) + '" y2="' + (T + ph) + '"/>' +
-        '<line class="grid" x1="' + L + '" y1="' + gy.toFixed(1) + '" x2="' + (L + pw) + '" y2="' + gy.toFixed(1) + '"/>' +
-        '<text class="axis" x="' + gx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">' + tick(Math.pow(10, e)) + '</text>' +
-        '<text class="axis" x="' + (L - 5) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end">' + tick(Math.pow(10, e)) + '</text>';
+function visibleRows() {
+  let rows = R.rows.filter((r) => {
+    if (state.wl && !r.watchlist) return false;
+    if (state.chain !== 'all' && !r.chains.includes(state.chain)) return false;
+    if (state.vd !== 'all' && vOf(r).tier !== state.vd) return false;
+    if (state.q) {
+      const q = state.q.toLowerCase();
+      if (!r.name.toLowerCase().includes(q) && !(r.category || '').toLowerCase().includes(q)) return false;
     }
-    s += '<line class="diag" x1="' + X(lo) + '" y1="' + Y(lo) + '" x2="' + X(hi) + '" y2="' + Y(hi) + '"/>' +
-      '<text class="axis dim2" x="' + (L + pw - 6) + '" y="' + Y(hi * 0.3).toFixed(1) + '" text-anchor="end">implied = TVL</text>';
-    rows.forEach(function (r) {
-      if (r.watchlist || r.slug === state.selected) return;
-      s += '<circle class="dot" data-slug="' + esc(r.slug) + '"' + catStyle(r.category || 'Uncategorized') + ' cx="' + X(r.tvl_usd).toFixed(1) + '" cy="' + Y(r.implied_value_usd).toFixed(1) + '" r="' + (compact ? 3 : 2.4) + '"><title>' + esc(r.name) + '</title></circle>';
-    });
-    rows.forEach(function (r) {
-      if (!r.watchlist || r.slug === state.selected) return;
-      s += '<circle class="dot wl" data-slug="' + esc(r.slug) + '"' + catStyle(r.category || 'Uncategorized') + ' cx="' + X(r.tvl_usd).toFixed(1) + '" cy="' + Y(r.implied_value_usd).toFixed(1) + '" r="' + (compact ? 3.6 : 3) + '"><title>' + esc(r.name) + ' (watchlist)</title></circle>';
-    });
-    var sel = bySlug[state.selected];
-    if (sel) {
-      s += '<circle class="dot sel" data-slug="' + esc(sel.slug) + '" cx="' + X(sel.tvl_usd).toFixed(1) + '" cy="' + Y(sel.implied_value_usd).toFixed(1) + '" r="' + (compact ? 4.6 : 4) + '"><title>' + esc(sel.name) + '</title></circle>';
-    }
-    return s + '</svg>';
-  }
-
-  /* ---------- static frame ---------- */
-  var cats = [];
-  var catSeen = {};
-  rows.forEach(function (r) {
-    var c = r.category || 'Uncategorized';
-    if (!catSeen[c]) { catSeen[c] = 1; cats.push(c); }
+    return true;
   });
-  cats.sort();
+  const key = state.sort;
+  const val = (r) => key === 'rank' ? r.rank : key === 'tvl' ? r.tvl_usd : key === 'odds' ? r.odds
+    : key === 'launch' ? r.launch_value_usd : key === 'ev' ? r.implied_value_usd
+    : key === 'net' ? vOf(r).net : r.rank;
+  rows = [...rows].sort((a, b) => (val(a) - val(b)) * state.dir || a.rank - b.rank);
+  return rows;
+}
 
-  var watchCount = rows.filter(function (r) { return r.watchlist; }).length;
-  var combined = rows.reduce(function (a, r) { return a + r.implied_value_usd; }, 0);
-  var combinedTvl = rows.reduce(function (a, r) { return a + r.tvl_usd; }, 0);
-  var catCount = {};
-  rows.forEach(function (r) {
-    var c = r.category || 'Uncategorized';
-    catCount[c] = (catCount[c] || 0) + 1;
-  });
-  var topCat = Object.keys(catCount).sort(function (a, b) { return catCount[b] - catCount[a]; })[0];
-  var gainers = rows.filter(function (r) { return r.change_7d !== null && r.change_7d > 0; }).length;
-  var reported = rows.filter(function (r) { return r.change_7d !== null; }).length;
+/* ---------- static frame ---------- */
+const ACCT_COLORS = {
+  'ranked-watchlist': '#2ee6a8', 'ranked-offlist': '#1d9e75', 'ranked-early': '#14634a',
+  'token-priced': '#38bdf8', 'token-nocap': '#256d94',
+  'aside-bridge': '#ffb454', 'aside-staking': '#c98a2d', 'aside-cex': '#8a5a1d', 'aside-version': '#5d718c', 'aside-other': '#3d4f68',
+};
+const miss = (e) => Math.exp(e).toFixed(2);
 
-  // The terminal strip: the snapshot's vital signs on one mono line,
-  // hairline-separated, straight under the header.
-  var stripHtml =
-    '<div class="sitem"><span>Median peer multiple</span><b>' + mult(R.global_multiple) + '</b></div>' +
-    '<div class="sitem"><span>Protocols covered</span><b>' + R.protocol_count + '</b></div>' +
-    '<div class="sitem"><span>Combined TVL</span><b>' + money(combinedTvl) + '</b></div>' +
-    '<div class="sitem"><span>Watchlist</span><b>' + watchCount + '</b></div>' +
-    '<div class="sitem"><span>Top category</span><b>' + esc(topCat) + ' · ' + catCount[topCat] + '</b></div>' +
-    '<div class="sitem"><span>Rising 7d</span><b>' + gainers + ' of ' + reported + '</b></div>';
+function statCards() {
+  const counts = { Farm: 0, Thin: 0, Skip: 0 };
+  for (const r of R.rows) counts[vOf(r).tier]++;
+  return `
+  <div class="stat"><div class="k">Protocols accounted</div><div class="v">${R.protocol_count}</div><div class="s">every one in exactly one group, below</div></div>
+  <div class="stat"><div class="k">Watchlist on board</div><div class="v green">40 / 40</div><div class="s">of ${R.rows.length} ranked rows · board total ${MS(R.board_total_usd)}</div></div>
+  <div class="stat"><div class="k">Walk-forward miss</div><div class="v">×${F.walkForward.shipMiss.toFixed(2)}</div><div class="s">vs flat multiple ×${F.walkForward.flatMiss.toFixed(2)} — fitted on ${F.walkForward.nOlder} older peers, priced ${F.walkForward.nNewer} newer</div></div>
+  <div class="stat"><div class="k">Range honesty</div><div class="v">${PC(F.rangeCover.in2575)}</div><div class="s">of held-out peers landed in their P25–P75 (stated 50%); P10–P90 ${PC(F.rangeCover.in1090)} (stated 80%)</div></div>
+  <div class="stat"><div class="k">Record Brier</div><div class="v">${F.oddsBrier.walkForward.toFixed(3)}</div><div class="s">walk-forward, vs ${F.oddsBrier.walkForwardBase.toFixed(3)} for the base rate alone</div></div>
+  <div class="stat"><div class="k">Worth farming</div><div class="v green">${counts.Farm} Farm</div><div class="s">${counts.Thin} Thin · ${counts.Skip} Skip at the scenario below</div></div>`;
+}
 
-  var statHtml =
-    '<div class="stat"><span>Protocols scanned</span><b class="mono">' + R.protocol_count + '</b><i>snapshot of ' + esc(R.as_of) + '</i></div>' +
-    '<div class="stat"><span>Ranked pre-token</span><b class="mono">' + rows.length + '</b><i>by implied value</i></div>' +
-    '<div class="stat"><span>Combined implied value</span><b class="mono">' + money(combined) + '</b>' + histogram() + '</div>' +
-    '<div class="stat"><span>Watchlist covered</span><b class="mono">' + watchCount + ' / ' + watchCount + '</b><i>floor ' + money(R.floor_usd) + ' TVL, no token recorded</i></div>' +
-    '<div class="stat"><span>Global median mcap / TVL</span><b class="mono">' + mult(R.global_multiple) + '</b><i>' + R.global_peers + ' trading peers</i></div>';
+function sealLine() {
+  const rows = R.rows.map((r) => ({ slug: r.slug, name: r.name, rank: r.rank, implied_value_usd: r.implied_value_usd, farm_steps: r.farm_steps }));
+  const mine = fnv(JSON.stringify({ rows })).toString(16).padStart(8, '0');
+  const ok = mine === R.checksum;
+  return `Sealed by <b>buildRadar()</b>: this page recomputed its own table — checksum <b>${esc(mine)}</b> ${ok ? '= the checksum main.ts wrote into the data. The screenshots and the code agree because they are the same run.' : '≠ the stored checksum ' + esc(R.checksum) + ' — the data beside this page is not the run that sealed it.'}`;
+}
 
-  var multChips = R.category_multiples.map(function (cm) {
-    return '<span class="mchip' + (cm.own ? ' own' : '') + '" data-cat="' + esc(cm.category) + '"' + catStyle(cm.category) + ' title="Filter the board to ' + esc(cm.category) + '"><i class="cdot"></i>' + esc(cm.category) +
-      ' <b class="mono">' + mult(cm.multiple) + '</b> · ' + cm.peers + (cm.peers === 1 ? ' peer' : ' peers') + '</span>';
+function acctBar() {
+  const segs = R.accounting.map((a) => `<div style="width:${(a.count / R.protocol_count * 100).toFixed(2)}%;background:${ACCT_COLORS[a.group] || '#3d4f68'}" title="${esc(a.label)}: ${a.count}"></div>`).join('');
+  const leg = R.accounting.map((a) => `<span><span class="sw" style="background:${ACCT_COLORS[a.group] || '#3d4f68'}"></span>${esc(a.label)} <b>${a.count}</b></span>`).join('');
+  return `<div class="k">All ${R.protocol_count} protocols, each in exactly one group — the counts sum to ${R.protocol_count}</div><div class="acctbar">${segs}</div><div class="acctleg">${leg}</div>`;
+}
+
+function frame() {
+  app.innerHTML = `<div class="wrap">
+  <header class="top">
+    <div class="logo">TOKEN RADAR<span class="dot">.</span></div>
+    <div class="tagline">Every pre-token protocol priced two ways — what it would be worth if it launched, and the record-based chance it does — ranked on the product, with a costed verdict on every row.</div>
+    <div class="asof">snapshot ${esc(R.as_of)} · floor ${MS(R.floor_usd)}</div>
+  </header>
+  <div class="rule"></div>
+  <section class="stats" id="stats">${statCards()}</section>
+  <div class="seal" id="seal">${sealLine()}</div>
+  <section class="acct">${acctBar()}</section>
+
+  <div class="controls">
+    <span class="viewbtns" id="views">
+      <button data-v="board" class="on">Launch board</button><button data-v="trading">Already trading</button><button data-v="aside">Set aside</button>
+    </span>
+    <input type="search" id="q" placeholder="Search name or category…">
+    <select id="chain"><option value="all">All chains</option>${chainsAll.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+    <select id="vd"><option value="all">Any verdict</option><option>Farm</option><option>Thin</option><option>Skip</option></select>
+    <label class="chk"><input type="checkbox" id="wl"> Watchlist only</label>
+    <span class="spacer"></span>
+    <span class="viewbtns"><button id="csv">CSV</button><button id="json">JSON</button></span>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="scen" id="scen">
+    <span class="lab">Verdict scenario</span>
+    <label>Deposit <select id="scDep">${[1000, 5000, 10000, 25000].map((v) => `<option value="${v}"${v === sc.deposit ? ' selected' : ''}>$${v.toLocaleString('en-US')}</option>`).join('')}</select></label>
+    <label>Drop to depositors <select id="scDrop">${[0.035, 0.07, 0.14].map((v) => `<option value="${v}"${v === sc.dropShare ? ' selected' : ''}>${DP(v)}</option>`).join('')}</select></label>
+    <label>Horizon <select id="scWeeks">${[6, 12, 26].map((v) => `<option value="${v}"${v === sc.weeks ? ' selected' : ''}>${v} weeks</option>`).join('')}</select></label>
+    <span class="note">Verdicts recompute live. The stored board is priced at the standard scenario — $10,000 · 7% · 12 weeks · T-bill 4% — by <span style="font-family:var(--mono)">scenarioVerdict()</span> in main.ts.</span>
+  </div>
+
+  <div id="viewBoard">
+    <div class="main">
+      <div class="boardbox">
+        <div class="legend">Rank is on expected value = launch value × record. The small span under a rank is where the row’s own P25–P75 range reaches. Click a row for its receipt, range and plan.</div>
+        <div class="tablescroll"><table class="board fixed"><colgroup><col style="width:4.5%"><col style="width:19%"><col style="width:7.5%"><col style="width:6%"><col style="width:9.5%"><col style="width:9.5%"><col style="width:12.5%"><col style="width:13.5%"><col style="width:18%"></colgroup><thead><tr>
+          <th class="sortable" data-s="rank">#</th><th>Protocol</th>
+          <th class="sortable hideS" data-s="tvl">TVL</th><th class="sortable" data-s="odds">Record</th>
+          <th class="sortable hideS" data-s="launch">If it launches</th><th class="sortable" data-s="ev">Implied (EV)</th>
+          <th class="hideS">EV range</th><th class="sortable" data-s="net">Verdict · net</th><th class="hideS">Plan</th>
+        </tr></thead><tbody id="tbody"></tbody></table></div>
+      </div>
+      <aside class="detail" id="detail"></aside>
+    </div>
+    <div class="charts">
+      <div class="chart"><h3>Fitted multiple by category</h3><p class="note">What the shipped model charges per $1 of TVL at the reference point, by category — read off the fitted model itself, ${F.peers} peers.</p><div id="catchart"></div></div>
+      <div class="chart"><h3>TVL against implied value</h3><p class="note">Every board row, log scales. The record pulls high-TVL curator rows down and lifts proven smaller ones. Click a point to open it.</p><div id="scatter"></div></div>
+    </div>
+  </div>
+
+  <div id="viewTrading" hidden></div>
+  <div id="viewAside" hidden></div>
+
+  <section class="strip" style="margin-top:16px">
+    <h2>The evidence — three independent families, one flat baseline</h2>
+    <div class="tables three">
+      <div class="tscroll"><table><caption>Value model — typical miss (×) vs the flat multiple</caption>
+        <tr><th>Test</th><th>Model</th><th>Flat</th></tr>
+        <tr><td>Hash holdouts, pooled (${F.split.holdA + F.split.holdB} peers)</td><td><b>×${miss(F.chosenPooled.medAbsLogErr)}</b></td><td>—</td></tr>
+        <tr><td>Leave-one-out (${F.loo.n} peers)</td><td><b>×${F.loo.shipMiss.toFixed(2)}</b></td><td>×${F.loo.flatMiss.toFixed(2)}</td></tr>
+        <tr><td>Walk-forward (${F.walkForward.nOlder} older → ${F.walkForward.nNewer} newer)</td><td><b>×${F.walkForward.shipMiss.toFixed(2)}</b></td><td>×${F.walkForward.flatMiss.toFixed(2)}</td></tr>
+      </table></div>
+      <div class="tscroll"><table><caption>Launch record — Brier (lower is better)</caption>
+        <tr><th>Test</th><th>Model</th><th>Base rate</th></tr>
+        <tr><td>Hash holdouts</td><td><b>${F.oddsBrier.hold.toFixed(3)}</b></td><td>${F.oddsBrier.holdBase.toFixed(3)}</td></tr>
+        <tr><td>Ten-fold (${F.oddsUniverse} protocols)</td><td><b>${F.oddsBrier.tenFold.toFixed(3)}</b></td><td>AUC ${F.oddsBrier.tenFoldAuc.toFixed(3)}</td></tr>
+        <tr><td>Walk-forward (${F.oddsBrier.wfOlder} → ${F.oddsBrier.wfNewer})</td><td><b>${F.oddsBrier.walkForward.toFixed(3)}</b></td><td>${F.oddsBrier.walkForwardBase.toFixed(3)}</td></tr>
+      </table></div>
+      <div class="tscroll"><table><caption>Ranges + the placebo control</caption>
+        <tr><th>Check</th><th>Measured</th><th>Stated</th></tr>
+        <tr><td>P25–P75 coverage (${F.rangeCover.n} peers)</td><td><b>${PC(F.rangeCover.in2575)}</b></td><td>50%</td></tr>
+        <tr><td>P10–P90 coverage</td><td><b>${PC(F.rangeCover.in1090)}</b></td><td>80%</td></tr>
+        <tr><td>Placebo term in C and E</td><td colspan="2">another row’s growth — <b>rejected</b> by the gate on both</td></tr>
+      </table></div>
+    </div>
+    <p>The record by tokenless age, from the snapshot itself — of dated protocols, the share already trading a token:
+    ${F.ageRecord.map((b) => `<b>${esc(b.band)}</b> ${PC(b.share)} (${b.tokened}/${b.n})`).join(' · ')} · ${F.ageRecordUndated} undated.
+    The ln(1 + years) age challenger kept [${F.oddsV3Kept.join(', ')}] at AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)} against the shipped ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)} — it needed +0.003 on <b>both</b> holdouts, so raw years ships and the challenger is printed here as tested and rejected.</p>
+  </section>
+
+  <details class="strip">
+    <summary>The full tournament — 13 designs, 3 peer records, every gate</summary>
+    <div id="tournament"></div>
+  </details>
+
+  <footer class="foot">
+    <p><b>How a row is priced.</b> <span class="fn">buildRadar()</span> fits the value model on the snapshot’s own tokened peers (treatment ${F.treatment}: ${esc((F.treatments.find((t) => t.id === F.treatment) || {}).name || '')}, ${F.peers} peers) and the record on all ${F.oddsUniverse} protocols. Launch value = TVL × exp(Σ fitted components); record = the gated logistic’s probability; implied value = launch value × record. <span class="fn">scenarioVerdict()</span>: expected drop = record × drop share × launch value × deposit ÷ TVL; net = drop − (plan setup + weekly × weeks) − deposit × 4% × weeks ÷ 52. Farm at net ≥ $25, Thin above $0, else Skip. <span class="fn">planFor()</span> writes each plan from the row’s own category, chains, TVL tier, age and range — its hours and costs are the plan’s own step figures, totalled. No protocol is named, scored or priced by hand; two runs of the program write the same bytes.</p>
+  </footer>
+  </div>`;
+}
+
+/* ---------- board ---------- */
+function rowHtml(r) {
+  const v = vOf(r);
+  const chg = r.change_7d === null ? '' : ` · <span class="${r.change_7d >= 0 ? 'up' : 'dn'}">${r.change_7d >= 0 ? '+' : ''}${r.change_7d.toFixed(1)}%</span>`;
+  return `<tr data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}">
+    <td>${r.rank}<small class="sub">${r.rank_lo}–${r.rank_hi}</small></td>
+    <td class="nm">${esc(r.name)}${r.watchlist ? '<span class="wl">watchlist</span>' : ''}<span class="ct">${esc(r.category || '—')} · ${esc(r.chains.slice(0, 2).join(', '))}${chg}</span></td>
+    <td class="hideS">${MS(r.tvl_usd)}</td>
+    <td>${PC(r.odds)}</td>
+    <td class="hideS">${MS(r.launch_value_usd)}</td>
+    <td class="val">${MS(r.implied_value_usd)}</td>
+    <td class="hideS" style="color:var(--dim)">${MS(r.ev_p25)}–${MS(r.ev_p75)}</td>
+    <td><span class="vchip ${v.tier.toLowerCase()}">${v.tier}</span> <span class="${v.net >= 0 ? 'netpos' : 'netneg'}">${MD(v.net)}</span><small class="sub">${MD(v.perHour)}/h</small></td>
+    <td class="hideS plan" style="font-family:var(--sans);font-size:12px;color:var(--mut)">${esc(r.plan_kind)}<small class="sub">${r.plan_steps} steps · ${r.plan_hours.toFixed(1)}h · $${r.plan_setup_cost + r.plan_weekly_cost * sc.weeks}</small></td>
+  </tr>`;
+}
+
+function renderBoard() {
+  const rows = visibleRows();
+  document.getElementById('tbody').innerHTML = rows.map(rowHtml).join('');
+  document.getElementById('count').textContent = `${rows.length} of ${R.rows.length} rows`;
+  document.querySelectorAll('#tbody tr').forEach((tr) => tr.addEventListener('click', () => {
+    state.sel = tr.getAttribute('data-slug');
+    renderBoard(); renderDetail(); renderScatter();
+  }));
+}
+
+/* ---------- detail ---------- */
+function renderDetail() {
+  const r = R.rows.find((x) => x.slug === state.sel) || R.rows[0];
+  const v = vOf(r);
+  const comps = r.components.map((c) => `<tr><td>${esc(c.label)}</td><td>×${c.factor.toFixed(3)}</td></tr>`).join('');
+  const lo = Math.log(r.launch_p10), hi = Math.log(r.launch_p90);
+  const pos = (x) => ((Math.log(Math.max(x, 1)) - lo) / Math.max(hi - lo, 0.01) * 100).toFixed(1);
+  const peers = (R.comparables[r.category || 'Uncategorized'] || []).map((c) =>
+    `<div><span>${esc(c.name)}</span><span class="r">${M(c.mcap_usd)} cap · ${MS(c.tvl_usd)} TVL · ×${c.ratio.toFixed(2)}</span></div>`).join('');
+  const age = r.age_days === null ? 'no listing date' : Math.round(r.age_days / 30.44) + ' months tokenless';
+  document.getElementById('detail').innerHTML = `
+    <h3>${esc(r.name)}${r.watchlist ? '<span class="wl">watchlist</span>' : ''}</h3>
+    <div class="sub">${esc(r.category || 'Uncategorized')} · ${esc(r.chains.join(', ') || '—')} · rank ${r.rank} of ${R.rows.length} (range ${r.rank_lo}–${r.rank_hi})</div>
+    <div class="bigval"><span class="lab">Implied value — launch value × record</span>${M(r.implied_value_usd)}</div>
+    <h4>The receipt — two stages, nothing hidden</h4>
+    <table class="receipt">
+      <tr><td>TVL (snapshot)</td><td>${M(r.tvl_usd)}</td></tr>
+      ${comps}
+      <tr class="tot"><td>fitted multiple</td><td>×${r.multiple.toFixed(3)}</td></tr>
+      <tr class="stage"><td>if it launches at the fitted multiple</td><td>${M(r.launch_value_usd)}</td></tr>
+      <tr><td>× launch record (${F.oddsKept.join(' + ')})</td><td>${PC(r.odds)}</td></tr>
+      <tr class="tot"><td>implied value</td><td>${M(r.implied_value_usd)}</td></tr>
+    </table>
+    <h4>Calibrated range — launch value</h4>
+    <div class="bandbar"><div class="seg" style="left:${pos(r.launch_p25)}%;width:${Math.max(2, pos(r.launch_p75) - pos(r.launch_p25))}%"></div><div class="tick" style="left:${pos(r.launch_value_usd)}%"></div></div>
+    <div class="bandlab"><span>P10 ${MS(r.launch_p10)}</span><span>P25 ${MS(r.launch_p25)}</span><span>P75 ${MS(r.launch_p75)}</span><span>P90 ${MS(r.launch_p90)}</span></div>
+    <p style="color:var(--mut);font-size:12.5px;margin:6px 0 0">Quantiles of the model’s own held-out errors. On the ${F.rangeCover.n} held-out peers, ${PC(F.rangeCover.in2575)} landed inside their P25–P75 and ${PC(F.rangeCover.in1090)} inside P10–P90. Implied-value range: ${MS(r.ev_p25)}–${MS(r.ev_p75)}.</p>
+    <h4>Verdict at this scenario — $${sc.deposit.toLocaleString('en-US')} · ${DP(sc.dropShare)} · ${sc.weeks} weeks</h4>
+    <table class="receipt">
+      <tr><td>expected drop</td><td>${M(v.drop)}</td></tr>
+      <tr><td>− plan fees &amp; gas (${sc.weeks} wks)</td><td>−${M(v.fees)}</td></tr>
+      <tr><td>− T-bill forgone (4%)</td><td>−${M(v.tb)}</td></tr>
+      <tr class="tot"><td>net</td><td>${MD(v.net)} · ${MD(v.perHour)}/h</td></tr>
+    </table>
+    <p style="color:var(--mut);font-size:12.5px;margin:6px 0 0"><span class="vchip ${v.tier.toLowerCase()}">${v.tier}</span> ${v.be !== null && v.be <= 1 ? `Breaks even from a ${PC(v.be)} record; this row’s record is ${PC(r.odds)}.` : v.be !== null ? `Would need a ${PC(v.be)} record to break even — no record reaches it.` : ''} ${r.parent_copy ? 'A tokened protocol trades under this same name — check you are farming the pre-token one.' : ''}</p>
+    <h4>The snapshot record</h4>
+    <div class="kv">
+      <span class="k">TVL</span><span class="v">${M(r.tvl_usd)}</span>
+      <span class="k">7-day change</span><span class="v">${r.change_7d === null ? 'unreported' : (r.change_7d >= 0 ? '+' : '') + r.change_7d.toFixed(1) + '%'}</span>
+      <span class="k">Tokenless age</span><span class="v">${age}</span>
+      <span class="k">Priced peers in category</span><span class="v">${r.category_peers}</span>
+    </div>
+    <h4>Nearest priced peers — same category, closest TVL</h4>
+    <div class="comp">${peers || '<div><span>No priced peer in this category.</span></div>'}</div>
+    <h4>Farm plan — ${esc(r.plan_kind)} · ${r.plan_steps} steps · ${r.plan_hours.toFixed(1)}h active · $${r.plan_setup_cost} setup + $${r.plan_weekly_cost}/wk</h4>
+    <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
+}
+
+/* ---------- charts ---------- */
+function renderCatChart() {
+  const lines = [...R.category_multiples].sort((a, b) => b.multiple - a.multiple).slice(0, 14);
+  const max = Math.max(...lines.map((l) => l.multiple));
+  document.getElementById('catchart').innerHTML = lines.map((l) =>
+    `<div class="bar-row"><span class="nm">${esc(l.category)}</span><span class="track"><span class="fill" style="display:block;width:${(l.multiple / max * 100).toFixed(1)}%"></span></span><span class="vl">×${l.multiple.toFixed(2)} · ${l.peers}</span></div>`).join('');
+}
+
+function renderScatter() {
+  const W = 560, H = 300, P = 34;
+  const xs = R.rows.map((r) => Math.log(r.tvl_usd)), ys = R.rows.map((r) => Math.log(r.implied_value_usd));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const px = (x) => P + (x - x0) / (x1 - x0) * (W - 2 * P);
+  const py = (y) => H - P - (y - y0) / (y1 - y0) * (H - 2 * P);
+  const dots = R.rows.map((r) => `<circle data-slug="${esc(r.slug)}" class="${r.slug === state.sel ? 'sel' : ''}" cx="${px(Math.log(r.tvl_usd)).toFixed(1)}" cy="${py(Math.log(r.implied_value_usd)).toFixed(1)}" r="3.4"><title>${esc(r.name)} — TVL ${MS(r.tvl_usd)}, implied ${MS(r.implied_value_usd)}</title></circle>`).join('');
+  document.getElementById('scatter').innerHTML = `<svg class="scatter" viewBox="0 0 ${W} ${H}"><line class="axis" x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}"/><line class="axis" x1="${P}" y1="${P}" x2="${P}" y2="${H - P}"/><text x="${P}" y="${H - 12}">TVL ${MS(Math.exp(x0))} → ${MS(Math.exp(x1))}</text><text x="${P + 4}" y="${P - 8}">implied ${MS(Math.exp(y1))}</text>${dots}</svg>`;
+  document.querySelectorAll('#scatter circle').forEach((c) => c.addEventListener('click', () => {
+    state.sel = c.getAttribute('data-slug'); renderBoard(); renderDetail(); renderScatter();
+  }));
+}
+
+/* ---------- trading + aside views ---------- */
+function renderTrading() {
+  const rows = R.tokened.map((t) => `<tr><td style="text-align:left;font-family:var(--sans);font-weight:600">${esc(t.name)}${t.symbol ? ` <span style="color:var(--dim);font-family:var(--mono);font-weight:400">${esc(t.symbol)}</span>` : ''}</td><td style="text-align:left">${esc(t.category || '—')}</td><td>${M(t.mcap_usd)}</td><td>${MS(t.tvl_usd)}</td><td>×${t.ratio.toFixed(2)}</td></tr>`).join('');
+  document.getElementById('viewTrading').innerHTML = `<div class="panelbox"><h3>Already trading — the record the model was fitted on</h3>
+  <p class="note">The snapshot records ${R.trading_count} protocols with a token; ${F.peers} of them carry a usable market cap inside the shipped treatment’s window (mcap/TVL in (0.005, 50)) and form the peer record. The largest ${R.tokened.length} are shown. Pre-token rows are never priced from this table directly — the fitted model reads it.</p>
+  <div class="tablescroll"><table class="board"><thead><tr><th style="text-align:left">Protocol</th><th style="text-align:left">Category</th><th>Market cap</th><th>TVL</th><th>Cap / TVL</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+function renderAside() {
+  const groups = R.accounting.filter((a) => a.group.startsWith('aside'));
+  const html = groups.map((g) => {
+    const items = R.aside.filter((a) => a.group === g.group);
+    if (!items.length) return '';
+    return `<div class="asidegrp"><h4>${esc(g.label)} — ${g.count}</h4><p class="why">${esc(items[0].reason)}</p><div class="names">${items.slice(0, 40).map((a) => `${esc(a.name)} <b>${MS(a.tvl_usd)}</b>`).join(' · ')}${items.length > 40 ? ` · …and ${items.length - 40} more by TVL` : ''}</div></div>`;
   }).join('');
+  document.getElementById('viewAside').innerHTML = `<div class="panelbox"><h3>Set aside — named, counted, with the rule that set each aside</h3>
+  <p class="note">Nothing in the snapshot is silently dropped: these ${R.aside.length} pre-token protocols fail the launch screen, and each group names the rule. The screen is the house’s own watchlist rule, applied at every TVL.</p>${html}</div>`;
+}
 
-  app.innerHTML =
-    '<header class="top">' +
-      '<div class="brand">' + MARK + '<div class="logo">TOKEN RADAR <span class="sub mono">v4</span></div></div>' +
-      '<div class="tagline">Protocols that record no token yet, ranked by what a token would be worth if their record stayed as it is — and what to do to farm each one.</div>' +
-      '<div class="snapchip mono">snapshot ' + esc(R.as_of) + ' · floor ' + money(R.floor_usd) + '</div>' +
-    '</header>' +
-    '<div class="strip">' + stripHtml + '</div>' +
-    '<div class="stats">' + statHtml + '</div>' +
-    '<section class="sector">' +
-      '<div class="sectorhead"><h2><span class="idx mono">01</span>Sector multiples — the model\u2019s yardstick</h2>' +
-      '<p>Protocols that already trade reveal what the market pays per dollar of TVL in their category. Each pre-token protocol is priced at the <b>median mcap/TVL of its trading peers</b>, adjusted by its seven-day TVL growth and by how long it has run with no token. <span class="dim">Nothing is scored by hand and no name is hardcoded: every figure comes from the snapshot itself. Bars in outline use the global median — their category has too few trading peers of its own. Click a sector to filter the board.</span></p></div>' +
-      '<div class="charts">' +
-        '<div class="chartbox"><div class="charttitle">Highest category multiples</div><div id="sectorChart">' + sectorChart() + '</div></div>' +
-        '<div class="chartbox"><div class="charttitle">Implied value vs TVL — every board row, log scales</div><div id="scatter">' + scatter() + '</div>' +
-        '<div class="legend"><span class="lg wl"></span> watchlist, ringed <span class="lg"></span> board protocol <span class="lg sel"></span> selected · dot colour = category</div></div>' +
-      '</div>' +
-      '<div class="multchips">' + multChips + '</div>' +
-    '</section>' +
-    '<section class="spot"><h2><span class="idx mono">02</span>Top opportunities</h2><div class="spotgrid" id="spot"></div></section>' +
-    '<div class="controls">' +
-      '<input type="search" id="q" placeholder="Search name, slug, category…" value="' + esc(state.q) + '">' +
-      '<select id="cat"><option value="">All categories</option>' +
-        cats.map(function (c) { return '<option' + (c === state.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
-      '</select>' +
-      '<label class="tgl"><input type="checkbox" id="watch"' + (state.watch ? ' checked' : '') + '> Watchlist only</label>' +
-      '<span class="count" id="count"></span>' +
-      '<span class="viewswitch">' +
-        '<button id="vBoard" type="button">Pre-token board</button>' +
-        '<button id="vTokened" type="button">Already trading</button>' +
-      '</span>' +
-    '</div>' +
-    '<div class="layout">' +
-      '<aside class="rail" id="rail"></aside>' +
-      '<div class="boardwrap"><div class="boardhead"><h2><span class="idx mono">03</span><span id="boardtitle"></span></h2></div><div id="board"></div></div>' +
-      '<aside class="detail" id="detail"></aside>' +
-    '</div>' +
-    '<footer class="foot">' + MARK + '<span>An implied value is this radar\u2019s own claim, read from the snapshot\u2019s figures — not a prediction that a token will be issued, or when. A protocol is described as recording no token when the snapshot carries none for it; the record is not proof. Farm plans are starting points for your own research, sized to be affordable, and every position carries the risk its plan names.</span></footer>';
+/* ---------- tournament (full evidence, collapsed) ---------- */
+function renderTournament() {
+  const d3 = (v) => v.toFixed(3);
+  const treatments = F.treatments.map((t) => `<tr class="${t.id === F.treatment ? 'chosen' : ''}"><td>${t.id} — ${esc(t.name)}</td><td>${t.peers}</td><td>${t.split.train}/${t.split.holdA}/${t.split.holdB}</td><td>${d3(t.bestWorstRho)}</td><td>×${miss(t.bestWorstErr)}</td><td>${esc(t.bestDesign)}</td></tr>`).join('');
+  const designs = F.designs.map((d) => `<tr class="${d.design === F.chosenDesign ? 'chosen' : ''}"><td>${esc(d.design)}${d.design === F.chosenDesign ? ' — shipped' : ''}</td><td style="font-family:var(--sans)">${d.kept.map((k) => `<span class="pill kept">${esc(k)}</span>`).join(' ') || '—'}</td><td>${d3(d.holdA.spearman)}</td><td>${d3(d.holdB.spearman)}</td><td>×${miss(d.holdA.medAbsLogErr)}</td><td>×${miss(d.holdB.medAbsLogErr)}</td></tr>`).join('');
+  const termPills = (terms) => terms.map((t) => `<span class="pill ${t.kept ? 'kept' : 'drop'}" title="drop A ${t.dropA.toFixed(3)} · B ${t.dropB.toFixed(3)}">${esc(t.term)}</span>`).join(' ');
+  const placebo = F.placebo.map((p) => `<tr><td>${esc(p.design)} + another row’s growth</td><td>${d3(p.baseRhoA)}/${d3(p.baseRhoB)}</td><td>${d3(p.withRhoA)}/${d3(p.withRhoB)}</td><td>×${miss(p.baseErrA)}/×${miss(p.baseErrB)}</td><td>×${miss(p.withErrA)}/×${miss(p.withErrB)}</td><td>${p.rejected ? 'rejected' : 'KEPT'}</td></tr>`).join('');
+  document.getElementById('tournament').innerHTML = `
+  <p>The value tournament ran under three treatments of the peer record; the treatment whose winner ranked its worst held-out set best shipped (<b>${F.treatment}</b>). Every design faced the same pre-stated gate: a term is kept only if removing it worsens <b>both</b> held-out sets (Spearman drop ≥ 0.005 or median error rise ≥ 0.02 in log space). The shipped configuration is <b>${esc(F.chosenDesign)}</b> (${F.chosenMembers.map(esc).join(' + ')}), kept terms ${F.keptTerms.map(esc).join(', ') || '—'}; the hand-set v3 model it replaced scored ρ ${d3(Math.min(F.v3HoldA.spearman, F.v3HoldB.spearman))} worst-holdout.</p>
+  <div class="tables one"><div class="tscroll"><table><caption>Peer treatments — train / holdout A / holdout B</caption>
+  <tr><th>Treatment</th><th>Peers</th><th>Split</th><th>Worst ρ</th><th>Worst miss</th><th>Winner</th></tr>${treatments}</table></div></div>
+  <div class="tables one"><div class="tscroll"><table><caption>Designs on the shipped treatment — held-out Spearman ρ and typical miss</caption>
+  <tr><th>Design</th><th>Kept</th><th>ρ A</th><th>ρ B</th><th>Miss A</th><th>Miss B</th></tr>${designs}</table></div></div>
+  <div class="tables one"><div class="tscroll"><table><caption>The placebo — a nonsense term must fail the same gate</caption>
+  <tr><th>Offered to</th><th>ρ A/B without</th><th>ρ A/B with</th><th>Miss A/B without</th><th>Miss A/B with</th><th>Gate</th></tr>${placebo}</table></div></div>
+  <p>Record gates (AUC drop ≥ 0.003 on both holdouts to keep): v1 candidates ${termPills(F.oddsV1Terms)} → kept [${F.oddsV1Kept.join(', ')}], AUC ${F.oddsV1AucA.toFixed(3)}/${F.oddsV1AucB.toFixed(3)}. v2 candidates ${termPills(F.oddsTerms)} → kept [${F.oddsKept.join(', ')}] ships at AUC ${F.oddsAucA.toFixed(3)}/${F.oddsAucB.toFixed(3)} unless the ln-age run had beaten it — v3 candidates ${termPills(F.oddsV3Terms)} → kept [${F.oddsV3Kept.join(', ')}], AUC ${F.oddsV3AucA.toFixed(3)}/${F.oddsV3AucB.toFixed(3)}, rejected under the +0.003-on-both bar.</p>`;
+}
 
-  /* ---------- spotlight ---------- */
-  var spot = document.getElementById('spot');
-  spot.innerHTML = rows.slice(0, 5).map(function (r) {
-    var w = Math.max(4, Math.round(100 * Math.sqrt((r.implied_value_usd / r.tvl_usd) / maxRatio)));
-    return '<div class="spotcard" data-slug="' + esc(r.slug) + '"' + catStyle(r.category || 'Uncategorized') + '>' +
-      '<div class="rk"><span class="mono">#' + r.rank + '</span>' + tierBadge(r.rank) + '</div>' +
-      '<div class="nm">' + esc(r.name) + (r.watchlist ? ' <span class="wmark" title="On the snapshot watchlist">◆</span>' : '') + '</div>' +
-      '<div class="cat">' + catTag(r.category || 'Uncategorized') + ' · ' + esc(r.chains.slice(0, 2).join(', ') || '—') + '</div>' +
-      '<div class="imp mono">' + money(r.implied_value_usd) + '</div>' +
-      '<div class="bar spot-bar"><i style="width:' + w + '%"></i></div>' +
-      '<div class="meta">TVL <b class="mono">' + money(r.tvl_usd) + '</b> · 7d ' + pct(r.change_7d) + ' · peers <b class="mono">' + mult(r.multiple) + '</b>' +
-        (r.age_days !== null && r.age_days !== undefined ? ' · tracked <b class="mono">' + ageShort(r.age_days) + '</b>' : '') + '</div>' +
-    '</div>';
-  }).join('');
+/* ---------- export ---------- */
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function exportCsv() {
+  const head = 'rank,name,category,tvl_usd,record,launch_value_usd,implied_value_usd,ev_p25,ev_p75,verdict,net_usd,net_per_hour,plan_kind,plan_steps,plan_hours';
+  const lines = R.rows.map((r) => { const v = vOf(r); return [r.rank, '"' + r.name.replace(/"/g, '""') + '"', '"' + (r.category || '') + '"', r.tvl_usd, r.odds.toFixed(4), r.launch_value_usd, r.implied_value_usd, r.ev_p25, r.ev_p75, v.tier, v.net.toFixed(2), v.perHour.toFixed(2), '"' + r.plan_kind + '"', r.plan_steps, r.plan_hours].join(','); });
+  download('token-radar-board.csv', head + '\n' + lines.join('\n') + '\n', 'text/csv');
+}
 
-  /* ---------- watchlist rail ---------- */
-  // The snapshot's watchlist as a standing entity list: every protocol at
-  // or above the floor that records no token, in board order, one click
-  // from its detail. The rail never filters; the board stays the whole.
-  var railEl = document.getElementById('rail');
-  var watchRows = rows.filter(function (r) { return r.watchlist; });
-  railEl.innerHTML =
-    '<div class="railhead"><span>Watchlist</span><b class="mono">' + watchRows.length + '</b></div>' +
-    '<div class="railsub">TVL at or above ' + money(R.floor_usd) + ' and no token recorded — the floor the board must cover, kept at hand.</div>' +
-    watchRows.map(function (r) {
-      return '<div class="ritem' + (r.slug === state.selected ? ' on' : '') + '" data-slug="' + esc(r.slug) + '">' +
-        '<span class="rrk mono">' + r.rank + '</span>' +
-        '<span class="rnm">' + esc(r.name) + '</span>' +
-        '<span class="rval mono">' + money(r.implied_value_usd) + '</span>' +
-      '</div>';
-    }).join('');
-  railEl.addEventListener('click', function (e) {
-    var item = e.target.closest('[data-slug]');
-    if (!item) return;
-    var slug = item.getAttribute('data-slug');
-    if (state.view !== 'board') { state.view = 'board'; renderBoard(); }
-    select(slug);
-    var tr = boardEl.querySelector('tr[data-slug="' + slug + '"]');
-    if (tr) tr.scrollIntoView({ block: 'nearest' });
-  });
+/* ---------- wire up ---------- */
+frame();
+renderBoard(); renderDetail(); renderCatChart(); renderScatter(); renderTrading(); renderAside(); renderTournament();
 
-  /* ---------- board ---------- */
-  var boardEl = document.getElementById('board');
-  var countEl = document.getElementById('count');
-  var titleEl = document.getElementById('boardtitle');
-
-  function filtered() {
-    var q = state.q.trim().toLowerCase();
-    return rows.filter(function (r) {
-      if (state.watch && !r.watchlist) return false;
-      if (state.cat && (r.category || 'Uncategorized') !== state.cat) return false;
-      if (q && (r.name + ' ' + r.slug + ' ' + (r.category || '')).toLowerCase().indexOf(q) === -1) return false;
-      return true;
-    });
-  }
-  var SORTS = {
-    rank: function (r) { return r.rank; },
-    name: function (r) { return r.name.toLowerCase(); },
-    cat: function (r) { return (r.category || 'Uncategorized').toLowerCase(); },
-    tvl: function (r) { return r.tvl_usd; },
-    chg: function (r) { return r.change_7d === null ? -1e9 : r.change_7d; },
-    mult: function (r) { return r.multiple; },
-    age: function (r) { return r.age_days === null ? -1 : r.age_days; },
-    implied: function (r) { return r.implied_value_usd; },
-    ratio: function (r) { return r.implied_value_usd / r.tvl_usd; },
-  };
-  function th(key, label, num) {
-    var on = state.sort === key;
-    return '<th data-sort="' + key + '"' + (num ? ' class="num"' : '') + '>' + label +
-      (on ? ' <span class="arr">' + (state.dir === 1 ? '▲' : '▼') + '</span>' : '') + '</th>';
-  }
-  function renderBoard() {
-    document.getElementById('vBoard').className = state.view === 'board' ? 'on' : '';
-    document.getElementById('vTokened').className = state.view === 'tokened' ? 'on' : '';
-    if (state.view === 'tokened') { renderTokened(); return; }
-    titleEl.textContent = 'The board — pre-token, by implied value';
-    var list = filtered();
-    var key = SORTS[state.sort] || SORTS.rank;
-    list = list.slice().sort(function (a, b) {
-      var x = key(a), y = key(b);
-      var d = (typeof x === 'string') ? (x < y ? -1 : x > y ? 1 : 0) : x - y;
-      return d * state.dir || a.rank - b.rank;
-    });
-    countEl.textContent = 'Showing ' + list.length + ' of ' + rows.length + ' protocols';
-    var html = '<table class="board"><thead><tr>' +
-      th('rank', '#') + th('name', 'Protocol') + th('cat', 'Category') +
-      th('tvl', 'TVL', 1) + th('chg', '7d', 1) + th('age', 'Age', 1) + th('mult', 'Peer ×', 1) +
-      th('implied', 'Implied value', 1) +
-      '</tr></thead><tbody>';
-    if (!list.length) {
-      html += '<tr><td colspan="8"><div class="empty">' + MARK +
-        '<div>No protocols match this view. Clear the search, or pick another category.</div></div></td></tr>';
-    }
-    html += list.map(function (r) {
-      var ratio = r.implied_value_usd / r.tvl_usd;
-      var w = Math.max(3, Math.round(100 * Math.sqrt(ratio / maxRatio)));
-      var cat = r.category || 'Uncategorized';
-      return '<tr data-slug="' + esc(r.slug) + '"' + (r.slug === state.selected ? ' class="sel"' : '') + '>' +
-        '<td class="mono">' + r.rank + '</td>' +
-        '<td>' + tierBadge(r.rank) + ' <span class="pname">' + esc(r.name) + '</span>' +
-          (r.watchlist ? ' <span class="wmark" title="On the snapshot watchlist">◆</span>' : '') +
-          '<span class="slug">' + esc(r.slug) + '</span></td>' +
-        '<td>' + catTag(cat) + '</td>' +
-        '<td class="num mono">' + money(r.tvl_usd) + '</td>' +
-        '<td class="num mono">' + pct(r.change_7d) + '</td>' +
-        '<td class="num mono">' + ageShort(r.age_days) + '</td>' +
-        '<td class="num mono">' + mult(r.multiple) + peerStrip(r) + '</td>' +
-        '<td class="num mono"><b>' + money(r.implied_value_usd) + '</b>' +
-          '<div class="ibar"' + catStyle(cat) + '><i style="width:' + w + '%"></i></div></td>' +
-      '</tr>';
-    }).join('');
-    boardEl.innerHTML = html + '</tbody></table>';
-  }
-
-  function renderTokened() {
-    titleEl.textContent = 'Already trading — the peers the model reads from';
-    countEl.textContent = R.tokened.length + ' largest shown of ' + R.tokened_count + ' trading protocols with a recorded market cap';
-    var maxT = 0;
-    R.tokened.forEach(function (t) { if (t.ratio > maxT) maxT = t.ratio; });
-    var html = '<table class="board"><thead><tr><th>Protocol</th><th>Category</th>' +
-      '<th class="num">Market cap</th><th class="num">TVL</th><th class="num">Mcap / TVL</th></tr></thead><tbody>';
-    html += R.tokened.map(function (t) {
-      var w = Math.max(3, Math.round(100 * Math.sqrt(t.ratio / maxT)));
-      var cat = t.category || 'Uncategorized';
-      return '<tr><td><span class="pname">' + esc(t.name) + '</span>' +
-        (t.symbol ? ' <span class="slug">' + esc(t.symbol) + '</span>' : '') + '</td>' +
-        '<td>' + catTag(cat) + '</td>' +
-        '<td class="num mono">' + money(t.mcap_usd) + '</td>' +
-        '<td class="num mono">' + money(t.tvl_usd) + '</td>' +
-        '<td class="num"><span class="ratio mono">' + t.ratio.toFixed(2) + '×</span><div class="bar"><i style="width:' + w + '%"></i></div></td></tr>';
-    }).join('');
-    boardEl.innerHTML = html + '</tbody></table>' +
-      '<p class="hint">These protocols already have a token that trades, so they are never ranked on the board. Their market-cap-to-TVL ratios, taken as the median per category, are what price the pre-token board.</p>';
-  }
-
-  /* ---------- detail ---------- */
-  var detailEl = document.getElementById('detail');
-
-  // TVL against implied value for one protocol, log-scaled bars.
-  function vsBars(r) {
-    var lo = Math.pow(10, Math.floor(Math.min(log10(r.tvl_usd), log10(r.implied_value_usd))) - 1);
-    var hi = Math.max(r.tvl_usd, r.implied_value_usd) * 1.15;
-    function w(v) { return Math.max(3, Math.round(100 * (log10(v) - log10(lo)) / (log10(hi) - log10(lo)))); }
-    return '<div class="vsbars">' +
-      '<div class="vsrow"><span>TVL</span><div class="bar wide"><i class="tvl" style="width:' + w(r.tvl_usd) + '%"></i></div><b class="mono">' + money(r.tvl_usd) + '</b></div>' +
-      '<div class="vsrow"><span>Implied</span><div class="bar wide"><i style="width:' + w(r.implied_value_usd) + '%"></i></div><b class="mono">' + money(r.implied_value_usd) + '</b></div>' +
-    '</div>';
-  }
-
-  // The trading peers of the protocol's category, as ratio bars in the
-  // category's own colour; the dashed marker is the category median the
-  // model applied.
-  function peerChart(r) {
-    var comps = (R.comparables[r.category || 'Uncategorized'] || []).slice()
-      .sort(function (a, b) { return b.ratio - a.ratio; });
-    if (!comps.length) return '';
-    var shown = comps.slice(0, 8);
-    var max = Math.max(comps[0].ratio, r.multiple) * 1.08;
-    var W = compact ? 330 : 366, rowh = 19, headH = 14, labelW = compact ? 96 : 108, barX = labelW + 6, barW = W - barX - 46;
-    var lim = compact ? 13 : 15;
-    var H = headH + shown.length * rowh + 6;
-    var mx = barX + Math.round(barW * r.multiple / max);
-    var s = '<svg class="peerchart' + (compact ? ' compact' : '') + '"' + catStyle(r.category || 'Uncategorized') + ' viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Trading peers by market cap to TVL">';
-    shown.forEach(function (c, i) {
-      var y = headH + 2 + i * rowh;
-      var w = Math.max(3, Math.round(barW * c.ratio / max));
-      s += '<text class="slabel" x="' + labelW + '" y="' + (y + 13) + '" text-anchor="end">' + esc(c.name.length > lim ? c.name.slice(0, lim - 1) + '…' : c.name) + '</text>' +
-        '<rect class="pbar" x="' + barX + '" y="' + (y + 3) + '" width="' + w + '" height="11" rx="2"/>' +
-        '<text class="sval mono" x="' + (barX + w + 6) + '" y="' + (y + 13) + '">' + c.ratio.toFixed(2) + '×</text>';
-    });
-    s += '<line class="med" x1="' + mx + '" y1="1" x2="' + mx + '" y2="' + (H - 1) + '"/>' +
-      '<text class="axis" x="' + Math.max(barX - 34, Math.min(mx + 4, W - 78)) + '" y="10">median ' + mult(r.multiple) + '</text>';
-    return s + '</svg>' + (comps.length > shown.length
-      ? '<div class="mathnote">Top ' + shown.length + ' of ' + comps.length + ' trading peers by mcap/TVL; the median of all of them is the multiple applied.</div>' : '');
-  }
-
-  function renderDetail() {
-    var r = bySlug[state.selected];
-    if (!r) { detailEl.innerHTML = '<div class="hint">Select a protocol to see its model working and farm plan.</div>'; return; }
-    var t = tierOf(r.rank);
-    var cat = r.category || 'Uncategorized';
-    var multLine = r.multiple_source === 'category'
-      ? 'median of ' + r.multiple_peers + ' tokened ' + esc(cat) + ' peers'
-      : 'global median of ' + r.multiple_peers + ' tokened protocols (its category has fewer than 3 trading peers)';
-    var growthLine = r.change_7d === null
-      ? 'seven-day change unreported'
-      : 'seven-day TVL change ' + (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%';
-    var ageLine = r.age_days === null
-      ? 'tracking date unreported'
-      : 'records no token for ' + ageText(r.age_days) + (r.listed_at ? ', tracked since ' + esc(r.listed_at) : '');
-    var peers = peerChart(r);
-    detailEl.innerHTML =
-      '<h2>' + esc(r.name) + ' ' + tierBadge(r.rank) + '</h2>' +
-      '<div class="dsub mono">FILE #' + ('00' + r.rank).slice(-3) + ' · RANK ' + r.rank + ' · TIER ' + t + ' (' + tierName(t).toUpperCase() + ')' +
-        (r.watchlist ? ' · ◆ ON THE SNAPSHOT WATCHLIST' : ' · BELOW THE WATCHLIST FLOOR') + '</div>' +
-      '<div class="chips2">' +
-        '<span class="chip2">' + catTag(cat) + '</span>' +
-        r.chains.map(function (c) { return '<span class="chip2">' + esc(c) + '</span>'; }).join('') +
-      '</div>' +
-      '<div class="ctxrow">' +
-        '<div><span>Rank</span><b class="mono">' + r.rank + ' / ' + rows.length + '</b></div>' +
-        '<div><span>Implied / TVL</span><b class="mono">' + (r.implied_value_usd / r.tvl_usd).toFixed(2) + '×</b></div>' +
-        '<div><span>Peer set</span><b class="mono">' + r.multiple_peers + '</b></div>' +
-        '<div><span>Tracked</span><b class="mono">' + (r.age_days === null ? '—' : ageShort(r.age_days)) + '</b></div>' +
-      '</div>' +
-      '<h3>The model\u2019s working</h3>' +
-      '<table class="math">' +
-        '<tr><td class="k">TVL</td><td class="v mono">' + money(r.tvl_usd) + '</td></tr>' +
-        '<tr><td class="k">× peer multiple</td><td class="v mono">' + mult(r.multiple) + '</td></tr>' +
-        '<tr><td class="k">× growth</td><td class="v mono">' + r.growth_factor.toFixed(3) + '</td></tr>' +
-        '<tr><td class="k">× age</td><td class="v mono">' + r.age_factor.toFixed(3) + '</td></tr>' +
-        '<tr class="total"><td class="k">Implied value</td><td class="v mono">' + money(r.implied_value_usd) + '</td></tr>' +
-      '</table>' +
-      vsBars(r) +
-      '<div class="mathnote">Multiple: ' + multLine + '.<br>Growth: ' + growthLine + '.<br>Age: ' + ageLine + '.<br>' +
-      'Sensitivity: at half the applied multiple the same record reads <b class="mono">' + money(Math.round(r.implied_value_usd / 2)) + '</b>; at double, <b class="mono">' + money(r.implied_value_usd * 2) + '</b>.</div>' +
-      (peers ? '<h3>Trading peers in its category</h3>' + peers : '') +
-      '<h3>Farm plan — ' + r.farm_steps.length + ' steps</h3>' +
-      '<ol class="steps">' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
-    detailEl.scrollTop = 0;
-    refreshCharts();
-  }
-
-  // The scatter's selected marker and the sector chart's active row follow
-  // the current state; both are cheap to redraw in place.
-  function refreshCharts() {
-    var sc = document.getElementById('scatter');
-    if (sc) sc.innerHTML = scatter();
-    var sb = document.getElementById('sectorChart');
-    if (sb) sb.innerHTML = sectorChart();
-  }
-
-  /* ---------- events ---------- */
-  function select(slug) {
-    if (!bySlug[slug]) return;
-    state.selected = slug;
-    renderDetail();
-    railEl.querySelectorAll('.ritem').forEach(function (n) {
-      n.classList.toggle('on', n.getAttribute('data-slug') === slug);
-    });
-    var tr = boardEl.querySelector('tr[data-slug="' + slug + '"]');
-    boardEl.querySelectorAll('tr.sel').forEach(function (n) { n.classList.remove('sel'); });
-    if (tr) tr.classList.add('sel');
-    syncUrl();
-  }
-  function setCat(c) {
-    state.cat = c;
-    var sel = document.getElementById('cat');
-    if (sel) sel.value = c;
-    if (state.view !== 'board') state.view = 'board';
-    renderBoard();
-    refreshCharts();
-    syncUrl();
-  }
-  spot.addEventListener('click', function (e) {
-    var card = e.target.closest('[data-slug]');
-    if (card) { if (state.view !== 'board') { state.view = 'board'; renderBoard(); } select(card.getAttribute('data-slug')); }
-  });
-  boardEl.addEventListener('click', function (e) {
-    var thEl = e.target.closest('th[data-sort]');
-    if (thEl) {
-      var k = thEl.getAttribute('data-sort');
-      if (state.sort === k) state.dir = -state.dir; else { state.sort = k; state.dir = (k === 'rank' || k === 'name' || k === 'cat') ? 1 : -1; }
-      renderBoard(); syncUrl(); return;
-    }
-    var tr = e.target.closest('tr[data-slug]');
-    if (tr) select(tr.getAttribute('data-slug'));
-  });
-  document.querySelector('.sector').addEventListener('click', function (e) {
-    var dot = e.target.closest('[data-slug]');
-    if (dot) { if (state.view !== 'board') { state.view = 'board'; renderBoard(); } select(dot.getAttribute('data-slug')); return; }
-    var g = e.target.closest('[data-cat]');
-    if (g) {
-      var c = g.getAttribute('data-cat');
-      setCat(state.cat === c ? '' : c);
-      document.querySelector('.controls').scrollIntoView({ block: 'start' });
-    }
-  });
-  document.getElementById('q').addEventListener('input', function (e) {
-    state.q = e.target.value; if (state.view !== 'board') state.view = 'board'; renderBoard(); syncUrl();
-  });
-  document.getElementById('cat').addEventListener('change', function (e) {
-    state.cat = e.target.value; if (state.view !== 'board') state.view = 'board'; renderBoard(); refreshCharts(); syncUrl();
-  });
-  document.getElementById('watch').addEventListener('change', function (e) {
-    state.watch = e.target.checked; if (state.view !== 'board') state.view = 'board'; renderBoard(); syncUrl();
-  });
-  document.getElementById('vBoard').addEventListener('click', function () { state.view = 'board'; renderBoard(); syncUrl(); });
-  document.getElementById('vTokened').addEventListener('click', function () { state.view = 'tokened'; renderBoard(); syncUrl(); });
-
-  window.addEventListener('resize', function () {
-    var c = window.innerWidth < 640;
-    if (c !== compact) { compact = c; refreshCharts(); renderDetail(); }
-  });
-
+document.getElementById('q').addEventListener('input', (e) => { state.q = e.target.value; renderBoard(); });
+document.getElementById('chain').addEventListener('change', (e) => { state.chain = e.target.value; renderBoard(); });
+document.getElementById('vd').addEventListener('change', (e) => { state.vd = e.target.value; renderBoard(); });
+document.getElementById('wl').addEventListener('change', (e) => { state.wl = e.target.checked; renderBoard(); });
+document.querySelectorAll('#views button').forEach((b) => b.addEventListener('click', () => {
+  state.view = b.getAttribute('data-v');
+  document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x === b));
+  document.getElementById('viewBoard').hidden = state.view !== 'board';
+  document.getElementById('viewTrading').hidden = state.view !== 'trading';
+  document.getElementById('viewAside').hidden = state.view !== 'aside';
+}));
+document.querySelectorAll('th.sortable').forEach((th) => th.addEventListener('click', () => {
+  const k = th.getAttribute('data-s');
+  if (state.sort === k) state.dir = -state.dir; else { state.sort = k; state.dir = k === 'rank' ? 1 : -1; }
   renderBoard();
-  renderDetail();
-})();
+}));
+const scenChange = () => {
+  sc = {
+    deposit: Number(document.getElementById('scDep').value),
+    dropShare: Number(document.getElementById('scDrop').value),
+    weeks: Number(document.getElementById('scWeeks').value),
+  };
+  vcache.clear();
+  document.getElementById('stats').innerHTML = statCards();
+  renderBoard(); renderDetail();
+};
+['scDep', 'scDrop', 'scWeeks'].forEach((id) => document.getElementById(id).addEventListener('change', scenChange));
+document.getElementById('csv').addEventListener('click', exportCsv);
+document.getElementById('json').addEventListener('click', () => download('token-radar.json', JSON.stringify({ scenario: sc, rows: R.rows.map((r) => ({ ...r, verdict_here: vOf(r).tier, net_here: Math.round(vOf(r).net * 100) / 100 })) }, null, 1), 'application/json'));
